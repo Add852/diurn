@@ -595,9 +595,19 @@ class _SettingsFormState extends State<_SettingsForm> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _section('Folders'),
-        _pathField('Daily note folder', 'daily_note_folder', pickFile: false),
-        _pathField('Media library folder', 'media_folder', pickFile: false),
+        _section('Storage'),
+        if (widget.api.isLocal)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('Local vault'),
+            subtitle: Text(widget.api.vaultUri,
+                style: const TextStyle(fontSize: 11)),
+          )
+        else ...[
+          _pathField('Daily note folder', 'daily_note_folder', pickFile: false),
+          _pathField('Media library folder', 'media_folder', pickFile: false),
+        ],
         const SizedBox(height: 16),
         _section('General'),
         _tzField('Timezone', 'timezone'),
@@ -789,7 +799,8 @@ class _SettingsFormState extends State<_SettingsForm> {
         ),
         const SizedBox(height: 20),
         _section('Entry template'),
-        _pathField('Template note (.md)', 'template_note_path', pickFile: true),
+        if (!widget.api.isLocal)
+          _pathField('Template note (.md)', 'template_note_path', pickFile: true),
         if (_txt('template_note_path').isNotEmpty) ...[
           Row(
             children: [
@@ -931,6 +942,21 @@ class _SettingsFormState extends State<_SettingsForm> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (widget.api.isLocal) ...[
+          _section('Local vault'),
+          ListTile(
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('Change storage'),
+            subtitle: const Text('Choose another vault or connect remotely'),
+            onTap: () => widget.onChangeServer?.call(),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _saving ? null : _restoreDefaults,
+            icon: const Icon(Icons.restart_alt_outlined),
+            label: const Text('Restore defaults'),
+          ),
+        ] else ...[
         _section('Admin account'),
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
@@ -975,6 +1001,7 @@ class _SettingsFormState extends State<_SettingsForm> {
               style: const TextStyle(fontSize: 12)),
           onTap: () => widget.onChangeServer?.call(),
         ),
+        ],
         const SizedBox(height: 20),
         _section('Import / export'),
         ListTile(

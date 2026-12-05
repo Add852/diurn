@@ -1,10 +1,27 @@
 # diurn — Flutter + Rust
 
-Cross-platform rewrite: Flutter native apps (iOS/Android/Windows/macOS/Linux/web)
-talking to a self-hosted Rust server that owns the filesystem, journal storage,
-and media streaming. Replaces the previous Next.js app (preserved on the
-[`legacy`](../../tree/legacy) branch); the JSON API mirrors its route handlers,
-and both apps share the same `~/.diurn/data.db`.
+Cross-platform Flutter apps with a **local-first vault** on Android and an
+optional self-hosted Rust server for remote storage/media. Replaces the
+previous Next.js app (preserved on the [`legacy`](../../tree/legacy) branch).
+
+## Local vault (Android)
+
+Fresh installs start without a server or account. Choose any folder through
+Android's Storage Access Framework; the permission persists across launches.
+
+```text
+Diurn/                  # user-selected vault
+  YYYY-MM-DD.md         # journal notes
+  .diurn/
+    settings.json       # profile, questions, appearance
+    template.md         # entry template
+```
+
+The folder can be synced with Syncthing or any other file-sync tool. Remote
+credentials, when used, stay device-local. The Rust server remains available
+through **Connect to a remote server** on the storage screen. Device-gallery
+media and local/remote media deduplication are the next local-first milestone;
+local vault mode currently covers notes, settings, questions, and templates.
 
 ## Features
 
@@ -50,8 +67,16 @@ flutter pub get
 flutter run --dart-define=DIURN_URL=http://192.168.1.20:12321
 ```
 
-The connect screen handles first-run setup (create the admin) and login; the
-address and credentials persist on the device.
+The app opens on Journal. New installs choose a local vault; existing remote
+installs still open their saved server automatically. To build a release APK,
+use `flutter build apk --release` (debug mode is not representative of
+performance).
+
+### Optional remote server
+
+On the storage screen, choose **Connect to a remote server**. The connect form
+handles first-run setup (create the admin) and login; the address and
+credentials persist on the device.
 
 ## Docker
 

@@ -30,6 +30,86 @@ String monthTitle(String yearMonth) {
   return '${_months[mo - 1]} ${m.group(1)}';
 }
 
+/// .NET-style date tokens used by entry templates: d/dd/ddd/dddd,
+/// M/MM/MMM/MMMM, yy/yyyy. Quoted text is literal; backslash escapes it.
+String formatTemplateDate(DateTime date, String format) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < format.length) {
+    final c = format[i];
+    if (c == '\\' && i + 1 < format.length) {
+      out.write(format[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (c == "'") {
+      final end = format.indexOf("'", i + 1);
+      if (end == -1) {
+        out.write(c);
+        i++;
+      } else {
+        out.write(format.substring(i + 1, end));
+        i = end + 1;
+      }
+      continue;
+    }
+    var run = 1;
+    while (i + run < format.length && format[i + run] == c) {
+      run++;
+    }
+    final token = format.substring(i, i + run);
+    final day2 = date.day.toString().padLeft(2, '0');
+    final month2 = date.month.toString().padLeft(2, '0');
+    out.write(switch ((c, run)) {
+      ('d' || 'D', 1) => '${date.day}',
+      ('d' || 'D', 2) => day2,
+      ('d' || 'D', 3) => _weekdays[date.weekday - 1].substring(0, 3),
+      ('d' || 'D', >= 4) => _weekdays[date.weekday - 1],
+      ('M', 1) => '${date.month}',
+      ('M', 2) => month2,
+      ('M', 3) => _months[date.month - 1].substring(0, 3),
+      ('M', >= 4) => _months[date.month - 1],
+      ('y', 1 || 2) => (date.year % 100).toString().padLeft(2, '0'),
+      ('y', _) => '${date.year}',
+      _ => token,
+    });
+    i += run;
+  }
+  return out.toString();
+}
+
+/// Render the same placeholders as the server: $date("...") plus
+/// {Q1.answer/question/asked/prompt}. Unknown variables stay literal.
+String renderEntryTemplate(
+  String template,
+  DateTime date,
+  List<Map<String, dynamic>> questions,
+  Map<String, String> answers,
+) {
+  var rendered = template.replaceAllMapped(
+    RegExp(r'\$date\("([^"]*)"\)'),
+    (m) => formatTemplateDate(date, m.group(1)!),
+  );
+  final byId = {
+    for (final q in questions) q['identifier'] as String: q,
+  };
+  rendered = rendered.replaceAllMapped(
+    RegExp(r'\{([A-Za-z_][A-Za-z0-9_]*)\.(answer|question|asked|prompt)\}'),
+    (m) {
+      final q = byId[m.group(1)];
+      if (q == null) return m.group(0)!;
+      return switch (m.group(2)) {
+        'answer' => answers[m.group(1)] ?? '',
+        'question' => q['question'] as String? ?? '',
+        'asked' => '${q['asked'] != false}',
+        'prompt' => q['answer_prompt'] as String? ?? '',
+        _ => m.group(0)!,
+      };
+    },
+  );
+  return rendered;
+}
+
 /// English ordinal suffix: 1st, 2nd, 3rd, 4th… 11th/12th/13th, 21st, 22nd…
 String ordinalSuffix(int day) {
   if (day % 100 >= 11 && day % 100 <= 13) return 'th';

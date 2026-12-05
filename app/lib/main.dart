@@ -1,18 +1,21 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'connect_form.dart';
 import 'form.dart';
 import 'journal.dart';
+import 'local/vault_store.dart';
 import 'media_screen.dart';
 import 'settings.dart';
 
 const _kPrefUrl = 'server_url';
 const _kPrefUser = 'server_user';
 const _kPrefPass = 'server_pass';
+const _kPrefVault = 'vault_uri';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -103,6 +106,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _authMode; // 'setup' | 'password' | null
   String? _hintUser; // username hint from /api/auth/status
   bool _booting = true;
+  bool _remoteLogin = false;
+  String? _storageError;
 
   /// Bumped when profile settings may have changed (folders, etc.) so tabs
   /// refetch — TabBarView keeps tab state alive across navigations.
@@ -205,9 +210,63 @@ class _HomeScreenState extends State<HomeScreen> {
     _savedUrl = prefs.getString(_kPrefUrl) ?? kDefaultUrl;
     _savedUser = prefs.getString(_kPrefUser);
     _savedPass = prefs.getString(_kPrefPass);
+    final vault = prefs.getString(_kPrefVault);
+    if (vault != null) {
+      await _openVault(vault);
+      return;
+    }
     if (!mounted) return;
     setState(() => _booting = false);
-    await _connect(_savedUrl, _savedUser, _savedPass);
+    // Existing remote installs keep working; fresh installs choose local
+    // storage first instead of being forced through server setup.
+    if (prefs.containsKey(_kPrefUrl)) {
+      setState(() => _remoteLogin = true);
+      await _connect(_savedUrl, _savedUser, _savedPass);
+    }
+  }
+
+  Future<void> _openVault(String uri) async {
+    try {
+      final api = Api('', local: LocalVaultStore(uri));
+      // Validates the persisted grant and initializes .diurn on first use.
+      await api.settings();
+      if (!mounted) return;
+      setState(() {
+        _api = api;
+        _booting = false;
+        _storageError = null;
+        _remoteLogin = false;
+      });
+      _loadAppearance();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _booting = false;
+        _storageError = '$e';
+      });
+    }
+  }
+
+  Future<void> _chooseVault() async {
+    try {
+      final picked = await Saf().pickDirectory();
+      if (picked == null || !mounted) return;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kPrefVault, picked.uri);
+      await _openVault(picked.uri);
+    } catch (e) {
+      if (mounted) setState(() => _storageError = '$e');
+    }
+  }
+
+  void _changeStorage() {
+    setState(() {
+      _api = null;
+      _pages = null;
+      _pagesApi = null;
+      _remoteLogin = false;
+      _storageError = null;
+    });
   }
 
   Future<void> _connect(String base, String? user, String? pass) async {
@@ -295,17 +354,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<void> _forget() async {
-    // Disconnect synchronously FIRST — navigation fires refresh signals and
-    // an awaited prefs write would lose that race.
-    if (!mounted) return;
-    setState(() => _api = null);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kPrefUrl);
-    await prefs.remove(_kPrefUser);
-    await prefs.remove(_kPrefPass);
-  }
-
   List<Widget> _pagesFor(Api api) {
     if (_pagesApi == api && _pages != null) return _pages!;
     _pagesApi = api;
@@ -329,7 +377,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       SettingsScreen(
         api: api,
-        onChangeServer: _forget,
+        onChangeServer: _changeStorage,
         onSaved: () => _refreshTick.value++,
         saveTrigger: _saveTrigger,
         refreshSignal: _refreshTick,
@@ -353,13 +401,53 @@ class _HomeScreenState extends State<HomeScreen> {
     if (api == null) {
       return Scaffold(
         body: SafeArea(
-          child: ConnectForm(
-            initial: _savedUrl,
-            initialUser: _hintUser ?? _savedUser,
-            initialPass: _savedPass,
-            mode: _authMode,
-            onConnected: _onConnected,
-          ),
+          child: _remoteLogin
+              ? ConnectForm(
+                  initial: _savedUrl,
+                  initialUser: _hintUser ?? _savedUser,
+                  initialPass: _savedPass,
+                  mode: _authMode,
+                  onConnected: _onConnected,
+                )
+              : Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.book_outlined, size: 56),
+                        const SizedBox(height: 16),
+                        Text('Diurn',
+                            style: Theme.of(context).textTheme.headlineMedium),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Your journal, local by default. Choose a folder for '
+                          'notes and settings; sync it with any tool you like.',
+                          textAlign: TextAlign.center,
+                        ),
+                        if (_storageError != null) ...[
+                          const SizedBox(height: 12),
+                          Text(_storageError!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.redAccent)),
+                        ],
+                        const SizedBox(height: 24),
+                        FilledButton.icon(
+                          onPressed: _chooseVault,
+                          icon: const Icon(Icons.folder_open),
+                          label: const Text('Choose local vault'),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: () =>
+                              setState(() => _remoteLogin = true),
+                          icon: const Icon(Icons.dns_outlined),
+                          label: const Text('Connect to a remote server'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
         ),
       );
     }

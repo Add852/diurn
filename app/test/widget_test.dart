@@ -46,6 +46,40 @@ void main() {
     expect(filterEntries(entries, filters: {'mood': 'good'}).length, 0);
   });
 
+  test('local entry template renders date and question variables', () {
+    final questions = [
+      {
+        'identifier': 'Q1',
+        'question': 'What happened?',
+        'answer_prompt': '',
+        'asked': true,
+      },
+      {
+        'identifier': 'Q2',
+        'question': 'Mood?',
+        'answer_prompt': 'short',
+        'asked': false,
+      },
+    ];
+    final out = renderEntryTemplate(
+      '---\ndayOfWeek: \$date("dddd")\ndate: \$date("yyyy-MM-dd")\n---\n'
+      '{Q1.question}: {Q1.answer}\n{Q2.asked} {Q2.prompt} {Q1.missing} {Q9.answer}',
+      DateTime(2026, 1, 10),
+      questions,
+      {'Q1': 'A long walk'},
+    );
+    expect(out, contains('dayOfWeek: Saturday'));
+    expect(out, contains('date: 2026-01-10'));
+    expect(out, contains('What happened?: A long walk'));
+    expect(out, contains('false short {Q1.missing} {Q9.answer}'));
+  });
+
+  test('template date formatting handles quoted literals and short years', () {
+    final d = DateTime(2026, 1, 5);
+    expect(formatTemplateDate(d, "d.M.yy 'day' ddd"), '5.1.26 day Mon');
+    expect(formatTemplateDate(d, 'MMMM d, yyyy'), 'January 5, 2026');
+  });
+
   test('friendly date formatting', () {
     expect(monthTitle('2026-01'), 'January 2026');
     expect(monthTitle('2026-12'), 'December 2026');

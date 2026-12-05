@@ -106,11 +106,34 @@ class MediaFile {
   bool get isImage => type == 'image';
 }
 
+/// Storage backend for serverless mode. Implemented by LocalVaultStore;
+/// kept here so Api remains the single surface used by all screens.
+abstract class LocalBackend {
+  String get vaultUri;
+  Future<List<Entry>> entries({String? year, String? month, String? date});
+  Future<List<String>> entryDates();
+  Future<FormInfo> form();
+  Future<String> createEntry(String date, Map<String, String> answers,
+      {bool overwrite = false});
+  Future<void> updateEntry(String date, String markdown);
+  Future<void> deleteEntry(String date);
+  Future<Map<String, dynamic>> settings();
+  Future<void> saveSettings(Map<String, dynamic> profile,
+      List<Map<String, dynamic>> questions,
+      {String? templateContent});
+  Future<String> templateContent();
+  Future<void> resetDefaults();
+}
+
 class Api {
   final String baseUrl;
   final String? username;
   final String? password;
-  Api(this.baseUrl, {this.username, this.password});
+  final LocalBackend? local;
+  Api(this.baseUrl, {this.username, this.password, this.local});
+
+  bool get isLocal => local != null;
+  String get vaultUri => local?.vaultUri ?? '';
 
   /// base64(user:pass) — HTTP Basic for JSON calls; ?auth= fallback for
   /// <img>/<video> tags which cannot send headers.
@@ -241,6 +264,9 @@ class Api {
 
   /// GET /api/entries?year=&month=&date= — journal days, newest first.
   Future<List<Entry>> entries({String? year, String? month, String? date}) async {
+    if (local != null) {
+      return local!.entries(year: year, month: month, date: date);
+    }
     final v = await _getJson('/api/entries', {
       'year': ?year,
       'month': ?month,
@@ -253,6 +279,7 @@ class Api {
   /// Just the dates that have entries — no markdown. The media tab uses this
   /// to decide which days get an "view entry" button.
   Future<List<String>> entryDates() async {
+    if (local != null) return local!.entryDates();
     final v = await _getJson('/api/entries', {'dates': '1'});
     return ((v as Map)['dates'] as List).cast<String>();
   }
@@ -267,6 +294,7 @@ class Api {
     bool refresh = false,
     String? date,
   }) async {
+    if (local != null) return (<MediaFile>[], '', false); // device media: next milestone
     final v = await _getJson('/api/media', {
       if (refresh) 'refresh': '1',
       'date': ?date,
@@ -282,6 +310,7 @@ class Api {
   /// Cheap scan status — no file list, no scan kick. Polling this while a
   /// scan runs avoids re-downloading the whole library every few seconds.
   Future<(bool scanning, int count)> mediaStatus() async {
+    if (local != null) return (false, 0);
     final v = await _getJson('/api/media', {'status': '1'});
     return (
       v['scanning'] as bool? ?? false,
@@ -292,6 +321,7 @@ class Api {
   /// One representative media file per capture day — the journal cards and
   /// the form strip only need a cover per day, not every file.
   Future<List<MediaFile>> mediaDays() async {
+    if (local != null) return <MediaFile>[];
     final v = await _getJson('/api/media', {'days': '1'});
     final list = (v['files'] as List).cast<Map<String, dynamic>>();
     return list.map(MediaFile.fromJson).toList();
@@ -300,12 +330,14 @@ class Api {
   /// POST /api/media/cache/clear — drop cached media rows + generated thumbs.
   /// Returns the number of cleared cache rows.
   Future<int> clearMediaCache() async {
+    if (local != null) return 0;
     final v = await _send('POST', '/api/media/cache/clear', {}, null);
     return (v is Map ? v['cleared'] : 0) as int? ?? 0;
   }
 
   /// GET /api/form
   Future<FormInfo> form() async {
+    if (local != null) return local!.form();
     final v = await _getJson('/api/form', {});
     return FormInfo.fromJson(v as Map<String, dynamic>);
   }
@@ -316,6 +348,9 @@ class Api {
     Map<String, String> answers, {
     bool overwrite = false,
   }) async {
+    if (local != null) {
+      return local!.createEntry(date, answers, overwrite: overwrite);
+    }
     final v = await _send('POST', '/api/entries', {}, {
       'date': date,
       if (overwrite) 'overwrite': true,
@@ -326,6 +361,7 @@ class Api {
 
   /// PUT /api/entries
   Future<void> updateEntry(String date, String markdown) async {
+    if (local != null) return local!.updateEntry(date, markdown);
     await _send('PUT', '/api/entries', {}, {
       'date': date,
       'markdown': markdown,
@@ -334,11 +370,13 @@ class Api {
 
   /// DELETE /api/entries?date=
   Future<void> deleteEntry(String date) async {
+    if (local != null) return local!.deleteEntry(date);
     await _send('DELETE', '/api/entries', {'date': date}, null);
   }
 
   /// GET /api/settings
   Future<Map<String, dynamic>> settings() async {
+    if (local != null) return local!.settings();
     final v = await _getJson('/api/settings', {});
     return v as Map<String, dynamic>;
   }
@@ -349,6 +387,10 @@ class Api {
     List<Map<String, dynamic>> questions, {
     String? templateContent,
   }) async {
+    if (local != null) {
+      return local!.saveSettings(profile, questions,
+          templateContent: templateContent);
+    }
     await _send('PUT', '/api/settings', {}, {
       'profile': profile,
       'questions': questions,
@@ -366,6 +408,7 @@ class Api {
 
   /// GET /api/template-content?path= — file content for the settings editor.
   Future<String> templateContent(String path) async {
+    if (local != null) return local!.templateContent();
     final v = await _getJson('/api/template-content', {'path': path});
     return v['content'] as String? ?? '';
   }
@@ -394,6 +437,7 @@ class Api {
 
   /// POST /api/auth/reset — restore all settings + account to defaults.
   Future<void> resetDefaults() async {
+    if (local != null) return local!.resetDefaults();
     await _send('POST', '/api/auth/reset', {}, null);
   }
 }

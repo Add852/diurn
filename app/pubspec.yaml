@@ -44,6 +44,7 @@ dependencies:
   file_selector: ^1.1.0
   path_provider: ^2.1.6
   crypto: ^3.0.8
+  saf: ^2.1.2
 
 dev_dependencies:
   flutter_test:
