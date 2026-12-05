@@ -95,7 +95,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _index = 0;
+  int _index = 1; // Journal is the landing page
   Api? _api;
   String _savedUrl = kDefaultUrl;
   String? _savedUser;
@@ -178,6 +178,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (!mounted || action == null) return; // cancel — stay on settings
       if (action == 'save') _saveTrigger.value++;
+      if (action == 'discard') _settingsDirty.value = false;
     }
     if (i == _index) return;
     final leavingSettings = _index == 3 && i != 3;

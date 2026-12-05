@@ -186,8 +186,8 @@ class _SettingsFormState extends State<_SettingsForm> {
   }
 
   void _applyFresh(Map<String, dynamic> fresh) {
-    _applyingFresh = true;
     _setDirty(false);
+    _applyingFresh = true;
     _profile.clear();
     _profile.addAll(fresh['profile'] as Map<String, dynamic>);
     _questions = (fresh['questions'] as List)
