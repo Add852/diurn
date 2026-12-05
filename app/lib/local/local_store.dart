@@ -133,6 +133,15 @@ class LocalStore implements LocalBackend {
     await prefs.setString(_templateKey, defaultTemplate);
   }
 
+  @override
+  Future<int> dayOffsetHours() async {
+    final data = await _readData();
+    return ((data['profile'] as Map<String, dynamic>)['day_offset_hours']
+                as num?)
+            ?.toInt() ??
+        0;
+  }
+
   static final _noteName = RegExp(r'^(\d{4}-\d{2}-\d{2})\.md$');
 
   Future<List<SafDocumentFile>> _noteDocs({String? date}) async {

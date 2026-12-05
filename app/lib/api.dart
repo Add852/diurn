@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'local/device_media_store.dart';
+
 /// Top-level so [compute] can run it on a background isolate.
 dynamic _parseLargeJson(String text) => jsonDecode(text);
 
@@ -84,6 +86,10 @@ class MediaFile {
   final String? takenAt;
   final String type; // image | video
   final bool hasThumb;
+
+  /// Direct content:// playback URL for device videos. Images use path
+  /// through MediaImageProvider; remote files leave this null.
+  final String? playUrl;
   const MediaFile({
     required this.name,
     required this.path,
@@ -91,6 +97,7 @@ class MediaFile {
     this.takenAt,
     required this.type,
     required this.hasThumb,
+    this.playUrl,
   });
 
   factory MediaFile.fromJson(Map<String, dynamic> j) => MediaFile(
@@ -100,6 +107,7 @@ class MediaFile {
         takenAt: j['takenAt'] as String?,
         type: j['type'] as String,
         hasThumb: j['hasThumb'] as bool? ?? false,
+        playUrl: j['playUrl'] as String?,
       );
 
   bool get isVideo => type == 'video';
@@ -123,6 +131,42 @@ abstract class LocalBackend {
       {String? templateContent});
   Future<String> templateContent();
   Future<void> resetDefaults();
+  Future<int> dayOffsetHours();
+}
+
+/// Merge media by filename + exact capture minute. On a match the local
+/// MediaStore copy replaces the remote one, so thumbnails and playback stay
+/// on-device. Items without a capture timestamp are not guessed as duplicates.
+List<MediaFile> mergeLocalFirst(
+  List<MediaFile> localFiles,
+  List<MediaFile> remoteFiles,
+) {
+  final byIdentity = <String, MediaFile>{};
+  String key(MediaFile f) => f.takenAt == null
+      ? f.path
+      : '${f.name.toLowerCase()}|${f.takenAt}';
+  for (final f in remoteFiles) {
+    byIdentity[key(f)] = f;
+  }
+  for (final f in localFiles) {
+    byIdentity[key(f)] = f;
+  }
+  final out = byIdentity.values.toList()
+    ..sort((a, b) {
+      final day = (b.date ?? '').compareTo(a.date ?? '');
+      if (day != 0) return day;
+      final time = (a.takenAt ?? '').compareTo(b.takenAt ?? '');
+      return time != 0 ? time : a.path.compareTo(b.path);
+    });
+  return out;
+}
+
+List<MediaFile> _onePerDay(List<MediaFile> files) {
+  final byDay = <String, MediaFile>{};
+  for (final f in files) {
+    if (f.date != null) byDay.putIfAbsent(f.date!, () => f);
+  }
+  return byDay.values.toList();
 }
 
 class Api {
@@ -130,7 +174,13 @@ class Api {
   final String? username;
   final String? password;
   final LocalBackend? local;
-  Api(this.baseUrl, {this.username, this.password, this.local});
+  final Api? remoteMedia;
+  DeviceMediaStore? _deviceMedia;
+  Api(this.baseUrl,
+      {this.username, this.password, this.local, this.remoteMedia});
+
+  DeviceMediaStore get _device =>
+      _deviceMedia ??= DeviceMediaStore(() => local!.dayOffsetHours());
 
   bool get isLocal => local != null;
   String get notesUri => local?.notesUri ?? '';
@@ -156,8 +206,21 @@ class Api {
     }).toString();
   }
 
-  String mediaUrl(String path) => _fileUrl('media/file', path);
-  String thumbUrl(String path) => _fileUrl('thumbnail', path);
+  String mediaUrl(String path) {
+    if (path.startsWith('mediastore:')) return path;
+    if (local != null && remoteMedia != null) {
+      return remoteMedia!.mediaUrl(path);
+    }
+    return _fileUrl('media/file', path);
+  }
+
+  String thumbUrl(String path) {
+    if (path.startsWith('mediastore:')) return '$path?thumb=1';
+    if (local != null && remoteMedia != null) {
+      return remoteMedia!.thumbUrl(path);
+    }
+    return _fileUrl('thumbnail', path);
+  }
 
   Future<dynamic> _getJson(String path, Map<String, String> query) async {
     final uri = Uri.parse('$baseUrl$path').replace(queryParameters: query);
@@ -294,7 +357,24 @@ class Api {
     bool refresh = false,
     String? date,
   }) async {
-    if (local != null) return (<MediaFile>[], '', false); // device media: next milestone
+    if (local != null) {
+      final deviceFiles = await _device.files(date: date, refresh: refresh);
+      var files = deviceFiles;
+      var scanning = false;
+      var folder = 'Device gallery';
+      if (remoteMedia != null) {
+        try {
+          final (remoteFiles, remoteFolder, remoteScanning) =
+              await remoteMedia!.mediaFiles(date: date, refresh: refresh);
+          files = mergeLocalFirst(deviceFiles, remoteFiles);
+          scanning = remoteScanning;
+          if (remoteFolder.isNotEmpty) folder = remoteFolder;
+        } catch (_) {
+          // Remote is optional — local media must keep working offline.
+        }
+      }
+      return (files, folder, scanning);
+    }
     final v = await _getJson('/api/media', {
       if (refresh) 'refresh': '1',
       'date': ?date,
@@ -310,7 +390,23 @@ class Api {
   /// Cheap scan status — no file list, no scan kick. Polling this while a
   /// scan runs avoids re-downloading the whole library every few seconds.
   Future<(bool scanning, int count)> mediaStatus() async {
-    if (local != null) return (false, 0);
+    if (local != null) {
+      var count = 0;
+      var scanning = false;
+      try {
+        final (_, localCount) = await _device.status();
+        count += localCount;
+      } catch (_) {}
+      if (remoteMedia != null) {
+        try {
+          final (remoteScanning, remoteCount) =
+              await remoteMedia!.mediaStatus();
+          scanning = remoteScanning;
+          count += remoteCount;
+        } catch (_) {}
+      }
+      return (scanning, count);
+    }
     final v = await _getJson('/api/media', {'status': '1'});
     return (
       v['scanning'] as bool? ?? false,
@@ -321,7 +417,20 @@ class Api {
   /// One representative media file per capture day — the journal cards and
   /// the form strip only need a cover per day, not every file.
   Future<List<MediaFile>> mediaDays() async {
-    if (local != null) return <MediaFile>[];
+    if (local != null) {
+      var files = <MediaFile>[];
+      try {
+        files = await _device.days();
+      } catch (_) {
+        // Permission may be denied; journal entries still need to render.
+      }
+      if (remoteMedia != null) {
+        try {
+          files = mergeLocalFirst(files, await remoteMedia!.mediaDays());
+        } catch (_) {}
+      }
+      return _onePerDay(files);
+    }
     final v = await _getJson('/api/media', {'days': '1'});
     final list = (v['files'] as List).cast<Map<String, dynamic>>();
     return list.map(MediaFile.fromJson).toList();
@@ -330,7 +439,11 @@ class Api {
   /// POST /api/media/cache/clear — drop cached media rows + generated thumbs.
   /// Returns the number of cleared cache rows.
   Future<int> clearMediaCache() async {
-    if (local != null) return 0;
+    if (local != null) {
+      _device.clear();
+      if (remoteMedia != null) return remoteMedia!.clearMediaCache();
+      return 0;
+    }
     final v = await _send('POST', '/api/media/cache/clear', {}, null);
     return (v is Map ? v['cleared'] : 0) as int? ?? 0;
   }

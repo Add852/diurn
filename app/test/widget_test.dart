@@ -46,6 +46,41 @@ void main() {
     expect(filterEntries(entries, filters: {'mood': 'good'}).length, 0);
   });
 
+  test('media merge deduplicates by capture identity and prefers local', () {
+    MediaFile media(String path, String name, String? date, String? taken) =>
+        MediaFile(
+          name: name,
+          path: path,
+          date: date,
+          takenAt: taken,
+          type: 'image',
+          hasThumb: true,
+        );
+    final local = [
+      media('mediastore:1', 'IMG_0001.HEIC', '2026-01-10',
+          '2026-01-10 03:41'),
+      media('mediastore:2', 'local.jpg', '2026-01-09', '2026-01-09 10:00'),
+    ];
+    final remote = [
+      media('/remote/a', 'img_0001.heic', '2026-01-09',
+          '2026-01-10 03:41'),
+      media('/remote/b', 'remote.jpg', '2026-01-10', '2026-01-10 12:00'),
+    ];
+    final merged = mergeLocalFirst(local, remote);
+    expect(merged.length, 3);
+    expect(
+      merged.where((f) => f.name.toLowerCase() == 'img_0001.heic').single.path,
+      'mediastore:1',
+    );
+    expect(merged.any((f) => f.path == '/remote/b'), isTrue);
+    // No timestamp: do not guess duplicates from filename alone.
+    final undated = mergeLocalFirst(
+      [media('mediastore:3', 'same.jpg', null, null)],
+      [media('/remote/same', 'same.jpg', null, null)],
+    );
+    expect(undated.length, 2);
+  });
+
   test('local entry template renders date and question variables', () {
     final questions = [
       {

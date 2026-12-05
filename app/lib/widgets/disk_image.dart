@@ -8,6 +8,7 @@ import 'package:flutter/painting.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 /// Disk-backed byte cache for media URLs, shared by every media image.
 ///
@@ -164,7 +165,22 @@ class MediaImageProvider extends ImageProvider<MediaImageProvider> {
     ImageDecoderCallback decode,
   ) async {
     Uint8List? bytes = await MediaBytesCache.instance.read(key.url);
-    if (bytes == null) {
+    if (bytes == null && key.url.startsWith('mediastore:')) {
+      final id = key.url.substring('mediastore:'.length).split('?').first;
+      final asset = await AssetEntity.fromId(id);
+      if (asset == null) throw StateError('Media no longer exists: $id');
+      final thumb = Uri.parse(key.url).queryParameters['thumb'] == '1';
+      bytes = thumb
+          ? await asset.thumbnailDataWithSize(
+              const ThumbnailSize.square(480),
+              quality: 85,
+            )
+          : await asset.originBytes;
+      if (bytes == null) throw StateError('Could not read media: $id');
+      // Cache generated thumbnails; originals already live on this device,
+      // so duplicating them in the cache would only waste storage.
+      if (thumb) unawaited(MediaBytesCache.instance.write(key.url, bytes));
+    } else if (bytes == null) {
       // one shared client for every image: http.get() opens (and closes) a
       // fresh connection per call, so a screen full of tiles paid a TCP +
       // TLS handshake each. keep-alive reuses one.

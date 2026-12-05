@@ -17,9 +17,11 @@ independent — no vault layout is imposed:
   export to move configuration between devices with different filesystems.
 
 Remote credentials also stay device-local. The Rust server remains available
-through **Connect to a remote server** on the storage screen. Device-gallery
-media and local/remote media deduplication are the next local-first milestone;
-local mode currently covers notes, settings, questions, and templates.
+through **Connect to a remote server** on the storage screen. Local mode also
+reads the Android gallery directly through MediaStore, with native thumbnails
+and video playback. When remote media is configured, both sources appear
+together; exact filename + capture-minute matches collapse to the local copy
+for performance.
 
 ## Features
 
@@ -29,8 +31,8 @@ local mode currently covers notes, settings, questions, and templates.
 - **Journal** — compact grid of entry cards with the day's photo as background,
   frontmatter metadata as capsules, immediate edits, entry preview with the
   day's full media strip and lightbox.
-- **Media** — day-grouped library with EXIF-based dating, incremental background
-  scan, disk-cached thumbnails, Range-streamed video.
+- **Media** — device gallery plus optional remote library, local-first
+  deduplication, day-grouped capture dates, cached thumbnails, video playback.
 - **Settings** — folders (server-side pickers), timezone, day offset, template
   editor with a built-in guide, reorderable questions, appearance (system/dark/
   light + accent color), admin account, import/export.

@@ -227,7 +227,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openLocal(String uri) async {
     try {
-      final api = Api('', local: LocalStore(uri));
+      final prefs = await SharedPreferences.getInstance();
+      final api = Api(
+        '',
+        local: LocalStore(uri),
+        remoteMedia: prefs.containsKey(_kPrefUrl)
+            ? Api(_savedUrl, username: _savedUser, password: _savedPass)
+            : null,
+      );
       // Validates the persisted grant and initializes app-local defaults.
       await api.settings();
       if (!mounted) return;
@@ -317,11 +324,17 @@ class _HomeScreenState extends State<HomeScreen> {
       await prefs.setString(_kPrefPass, pass);
     }
     if (!mounted) return;
+    final notesUri = prefs.getString(_kPrefNotesDir);
+    final remote = Api(base, username: user, password: pass);
     setState(() {
       _savedUrl = base;
       _savedUser = user;
       _savedPass = pass;
-      _api = Api(base, username: user, password: pass);
+      // With a local notes folder, the remote server supplements media only;
+      // notes and configuration remain local. Otherwise keep remote-only mode.
+      _api = notesUri == null
+          ? remote
+          : Api('', local: LocalStore(notesUri), remoteMedia: remote);
     });
     _loadAppearance();
   }

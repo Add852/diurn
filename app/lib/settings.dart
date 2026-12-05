@@ -951,6 +951,13 @@ class _SettingsFormState extends State<_SettingsForm> {
             onTap: () => widget.onChangeServer?.call(),
           ),
           const SizedBox(height: 8),
+          if (widget.api.remoteMedia != null)
+            ListTile(
+              leading: const Icon(Icons.cloud_outlined),
+              title: const Text('Remote media enabled'),
+              subtitle: Text(widget.api.remoteMedia!.baseUrl,
+                  style: const TextStyle(fontSize: 12)),
+            ),
           OutlinedButton.icon(
             onPressed: _saving ? null : _restoreDefaults,
             icon: const Icon(Icons.restart_alt_outlined),

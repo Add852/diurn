@@ -45,6 +45,7 @@ dependencies:
   path_provider: ^2.1.6
   crypto: ^3.0.8
   saf: ^2.1.2
+  photo_manager: ^3.12.0
 
 dev_dependencies:
   flutter_test:
