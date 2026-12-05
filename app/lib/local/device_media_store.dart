@@ -11,13 +11,32 @@ class DeviceMediaStore {
 
   DeviceMediaStore(this._readDayOffset);
 
+  /// Every tab initializes together, but Android allows only one permission
+  /// request at a time. Share the same request across all callers instead of
+  /// triggering overlapping prompts that Android cancels.
+  static Future<void>? _permissionRequest;
+
   Future<void> _permission() async {
-    final state = await PhotoManager.requestPermissionExtend();
-    if (!state.hasAccess) {
-      throw ApiException(
-        'Photo and video access is not granted. Allow it in Android settings, '
-        'then pull down to retry.',
-      );
+    final current = await PhotoManager.getPermissionState(
+      requestOption: const PermissionRequestOption(),
+    );
+    if (current.hasAccess) return;
+    final pending = _permissionRequest;
+    if (pending != null) return pending;
+    final request = () async {
+      final state = await PhotoManager.requestPermissionExtend();
+      if (!state.hasAccess) {
+        throw ApiException(
+          'Photo and video access is not granted. Allow it in Android settings, '
+          'then pull down to retry.',
+        );
+      }
+    }();
+    _permissionRequest = request;
+    try {
+      await request;
+    } finally {
+      _permissionRequest = null;
     }
   }
 

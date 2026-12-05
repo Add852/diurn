@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart';
 
 import '../api.dart';
 import '../format.dart';
@@ -153,6 +154,7 @@ class LocalStore implements LocalBackend {
         return match != null && (date == null || match.group(1) == date);
       }).toList();
     } catch (e) {
+      debugPrint('Diurn: could not list notes folder: $e');
       throw ApiException('Could not read the notes folder: $e');
     }
   }
@@ -167,7 +169,15 @@ class LocalStore implements LocalBackend {
       if (month != null && day.substring(5, 7) != month.padLeft(2, '0')) {
         continue;
       }
-      final text = utf8.decode(await _saf.readFileBytes(doc.uri));
+      String text;
+      try {
+        text = utf8.decode(await _saf.readFileBytes(doc.uri),
+            allowMalformed: true);
+      } catch (e) {
+        // One broken/unreadable note must not take down the whole journal.
+        debugPrint('Diurn: could not read ${doc.name}: $e');
+        continue;
+      }
       if (text.isEmpty) continue;
       out.add(Entry(
         id: out.length + 1,
