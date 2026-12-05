@@ -1,6 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Release builds need this too; Flutter only adds it to debug/profile. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 13+ gallery access. photo_manager only contributes the legacy
+         READ_EXTERNAL_STORAGE permission, so these must be explicit or its
+         request has nothing grantable to show. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
     <application
         android:label="diurn"
         android:name="${applicationName}"

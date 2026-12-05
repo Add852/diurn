@@ -128,25 +128,12 @@ class _JournalScreenState extends State<JournalScreen> {
   double get _searchExtent => _filters.isEmpty ? 62 : 110;
 
   Future<(List<Entry>, Map<String, List<MediaFile>>, bool)> _load() async {
-    // entries and media covers are fetched in parallel — they were
-    // sequential, so every load paid two round trips back to back
-    final results = await Future.wait([
-      widget.api.entries(),
-      widget.api.mediaDays(),
-      widget.api.mediaStatus(),
-    ]);
-    final entries = results[0] as List<Entry>;
-    final files = results[1] as List<MediaFile>;
-    final scanning = (results[2] as (bool, int)).$1;
-    // ONE cover photo per day — the cards only use the day's first media as
-    // a background. Fetching every file made the journal tab download the
-    // whole media library (megabytes on a big library) just to draw cards.
-    // every day's media list feeds the card backgrounds
-    final byDate = <String, List<MediaFile>>{};
-    for (final f in files) {
-      if (f.date != null) (byDate[f.date!] ??= []).add(f);
-    }
-    return (entries, byDate, scanning);
+    // Notes are the primary content — never hold them behind gallery
+    // permission prompts or remote media initialization. Covers load after.
+    final entries = await widget.api.entries();
+    _last = (entries, <String, List<MediaFile>>{}, false);
+    unawaited(_reloadCovers());
+    return _last!;
   }
 
   void _reload() {
@@ -201,20 +188,30 @@ class _JournalScreenState extends State<JournalScreen> {
   /// Refresh only the per-day media covers (card backgrounds) — keeps the
   /// existing entries in place.
   Future<void> _reloadCovers() async {
-    final covers = await widget.api.mediaDays();
-    if (!mounted) return;
-    final byDate = <String, List<MediaFile>>{};
-    for (final f in covers) {
-      if (f.date != null) (byDate[f.date!] ??= []).add(f);
-    }
-    setState(() {
-      final current = _last;
-      if (current != null) {
-        _last = (current.$1, byDate, current.$3);
-        _future = Future.value(_last);
+    try {
+      final results = await Future.wait([
+        widget.api.mediaDays(),
+        widget.api.mediaStatus(),
+      ]);
+      if (!mounted) return;
+      final covers = results[0] as List<MediaFile>;
+      final scanning = (results[1] as (bool, int)).$1;
+      final byDate = <String, List<MediaFile>>{};
+      for (final f in covers) {
+        if (f.date != null) (byDate[f.date!] ??= []).add(f);
       }
-    });
-    _poll();
+      setState(() {
+        final current = _last;
+        if (current != null) {
+          _last = (current.$1, byDate, scanning);
+          _future = Future.value(_last);
+        }
+      });
+      _poll();
+    } catch (e) {
+      // Media is decorative on this tab — notes must remain usable.
+      debugPrint('Diurn: could not load journal media covers: $e');
+    }
   }
 
   @override

@@ -144,19 +144,34 @@ class LocalStore implements LocalBackend {
   }
 
   static final _noteName = RegExp(r'^(\d{4}-\d{2}-\d{2})\.md$');
+  Future<List<SafDocumentFile>>? _listInFlight;
+
+  Future<List<SafDocumentFile>> _listDocs() async {
+    final pending = _listInFlight;
+    if (pending != null) return pending;
+    final request = () async {
+      try {
+        return await _saf.list(notesUri).timeout(const Duration(seconds: 15));
+      } catch (e) {
+        debugPrint('Diurn: could not list notes folder: $e');
+        throw ApiException('Could not read the notes folder: $e');
+      }
+    }();
+    _listInFlight = request;
+    try {
+      return await request;
+    } finally {
+      _listInFlight = null;
+    }
+  }
 
   Future<List<SafDocumentFile>> _noteDocs({String? date}) async {
-    try {
-      final docs = await _saf.list(notesUri);
-      return docs.where((d) {
-        if (d.isDir) return false;
-        final match = _noteName.firstMatch(d.name);
-        return match != null && (date == null || match.group(1) == date);
-      }).toList();
-    } catch (e) {
-      debugPrint('Diurn: could not list notes folder: $e');
-      throw ApiException('Could not read the notes folder: $e');
-    }
+    final docs = await _listDocs();
+    return docs.where((d) {
+      if (d.isDir) return false;
+      final match = _noteName.firstMatch(d.name);
+      return match != null && (date == null || match.group(1) == date);
+    }).toList();
   }
 
   @override
