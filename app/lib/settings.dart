@@ -591,19 +591,159 @@ class _SettingsFormState extends State<_SettingsForm> {
     );
   }
 
+  String _localMediaSummary() {
+    if ((_profile['local_media_scope'] ?? 'all') == 'all') {
+      return 'All device photos and videos';
+    }
+    final count = (_profile['local_media_albums'] as List?)?.length ?? 0;
+    return count == 0
+        ? 'No albums selected'
+        : '$count album${count == 1 ? '' : 's'} selected';
+  }
+
+  /// Choose the whole gallery or specific MediaStore albums (Camera,
+  /// Downloads, Screenshots, etc.). The choice is saved with app-local config.
+  Future<void> _editLocalMedia() async {
+    var scope = _profile['local_media_scope'] as String? ?? 'all';
+    final selected = ((_profile['local_media_albums'] as List?) ?? const [])
+        .map((id) => '$id')
+        .toSet();
+    final albumsFuture = widget.api.localAlbums();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialog) => AlertDialog(
+          title: const Text('Local media'),
+          content: SizedBox(
+            width: 460,
+            height: 520,
+            child: Column(
+              children: [
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'all', label: Text('All media')),
+                    ButtonSegment(
+                        value: 'selected', label: Text('Selected albums')),
+                  ],
+                  selected: {scope},
+                  onSelectionChanged: (s) =>
+                      setDialog(() => scope = s.first),
+                ),
+                const SizedBox(height: 12),
+                if (scope == 'selected')
+                  Expanded(
+                    child: FutureBuilder<List<MediaAlbum>>(
+                      future: albumsFuture,
+                      builder: (context, snap) {
+                        if (snap.hasError) {
+                          return Center(child: Text('${snap.error}'));
+                        }
+                        if (!snap.hasData) {
+                          return const Center(
+                              child: CircularProgressIndicator());
+                        }
+                        final albums = snap.data!;
+                        if (albums.isEmpty) {
+                          return const Center(child: Text('No albums found'));
+                        }
+                        return ListView(
+                          children: [
+                            for (final album in albums)
+                              CheckboxListTile(
+                                dense: true,
+                                title: Text(album.name),
+                                subtitle: Text('${album.count} items'),
+                                value: selected.contains(album.id),
+                                onChanged: (checked) {
+                                  setDialog(() {
+                                    if (checked == true) {
+                                      selected.add(album.id);
+                                    } else {
+                                      selected.remove(album.id);
+                                    }
+                                  });
+                                },
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  )
+                else
+                  const Expanded(
+                    child: Text(
+                      'Every photo and video visible to Android MediaStore is '
+                      'included, including Downloads and screenshots. Choose '
+                      'Selected albums to limit the gallery.',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true || !mounted) return;
+    setState(() {
+      _profile['local_media_scope'] = scope;
+      _profile['local_media_albums'] = selected.toList()..sort();
+      _setDirty(true);
+    });
+  }
+
   Widget _generalTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         _section('Storage'),
-        if (widget.api.isLocal)
+        if (widget.api.isLocal) ...[
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.folder_outlined),
             title: const Text('Notes folder'),
             subtitle: Text(widget.api.notesUri,
                 style: const TextStyle(fontSize: 11)),
-          )
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Local media'),
+            subtitle: Text(_localMediaSummary()),
+            onTap: _editLocalMedia,
+          ),
+          if (widget.api.remoteMedia != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Remote media'),
+              subtitle: Text(widget.api.remoteMedia!.baseUrl,
+                  style: const TextStyle(fontSize: 11)),
+              value: _profile['remote_media_enabled'] != false,
+              onChanged: (v) {
+                setState(() {
+                  _profile['remote_media_enabled'] = v;
+                  _setDirty(true);
+                });
+              },
+            )
+          else
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.cloud_off_outlined),
+              title: const Text('Remote media'),
+              subtitle: const Text('Not configured'),
+              onTap: () => widget.onChangeServer?.call(),
+            ),
+        ]
         else ...[
           _pathField('Daily note folder', 'daily_note_folder', pickFile: false),
           _pathField('Media library folder', 'media_folder', pickFile: false),
@@ -954,7 +1094,7 @@ class _SettingsFormState extends State<_SettingsForm> {
           if (widget.api.remoteMedia != null)
             ListTile(
               leading: const Icon(Icons.cloud_outlined),
-              title: const Text('Remote media enabled'),
+              title: const Text('Remote media configured'),
               subtitle: Text(widget.api.remoteMedia!.baseUrl,
                   style: const TextStyle(fontSize: 12)),
             ),

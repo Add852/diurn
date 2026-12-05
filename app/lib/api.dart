@@ -114,6 +114,26 @@ class MediaFile {
   bool get isImage => type == 'image';
 }
 
+class MediaAlbum {
+  final String id;
+  final String name;
+  final int count;
+  const MediaAlbum({required this.id, required this.name, required this.count});
+}
+
+class LocalMediaConfig {
+  final int dayOffsetHours;
+  final String scope; // all | selected
+  final Set<String> albumIds;
+  final bool remoteEnabled;
+  const LocalMediaConfig({
+    required this.dayOffsetHours,
+    required this.scope,
+    required this.albumIds,
+    required this.remoteEnabled,
+  });
+}
+
 /// Storage backend for serverless mode. Implemented by LocalStore;
 /// kept here so Api remains the single surface used by all screens.
 abstract class LocalBackend {
@@ -132,6 +152,7 @@ abstract class LocalBackend {
   Future<String> templateContent();
   Future<void> resetDefaults();
   Future<int> dayOffsetHours();
+  Future<LocalMediaConfig> mediaConfig();
 }
 
 /// Merge media by filename + exact capture minute. On a match the local
@@ -180,7 +201,12 @@ class Api {
       {this.username, this.password, this.local, this.remoteMedia});
 
   DeviceMediaStore get _device =>
-      _deviceMedia ??= DeviceMediaStore(() => local!.dayOffsetHours());
+      _deviceMedia ??= DeviceMediaStore(() => local!.mediaConfig());
+
+  Future<bool> get _useRemoteMedia async {
+    if (local == null || remoteMedia == null) return false;
+    return (await local!.mediaConfig()).remoteEnabled;
+  }
 
   bool get isLocal => local != null;
   String get notesUri => local?.notesUri ?? '';
@@ -325,6 +351,12 @@ class Api {
     return (v['ok'] as bool, v['reason'] as String?);
   }
 
+  /// Device albums for Settings → Local media.
+  Future<List<MediaAlbum>> localAlbums() {
+    if (local == null) throw ApiException('Local media is not configured');
+    return _device.albums();
+  }
+
   /// GET /api/entries?year=&month=&date= — journal days, newest first.
   Future<List<Entry>> entries({String? year, String? month, String? date}) async {
     if (local != null) {
@@ -362,7 +394,7 @@ class Api {
       var files = deviceFiles;
       var scanning = false;
       var folder = 'Device gallery';
-      if (remoteMedia != null) {
+      if (await _useRemoteMedia) {
         try {
           final (remoteFiles, remoteFolder, remoteScanning) =
               await remoteMedia!.mediaFiles(date: date, refresh: refresh);
@@ -397,7 +429,7 @@ class Api {
         final (_, localCount) = await _device.status();
         count += localCount;
       } catch (_) {}
-      if (remoteMedia != null) {
+      if (await _useRemoteMedia) {
         try {
           final (remoteScanning, remoteCount) =
               await remoteMedia!.mediaStatus();
@@ -424,7 +456,7 @@ class Api {
       } catch (_) {
         // Permission may be denied; journal entries still need to render.
       }
-      if (remoteMedia != null) {
+      if (await _useRemoteMedia) {
         try {
           files = mergeLocalFirst(files, await remoteMedia!.mediaDays());
         } catch (_) {}

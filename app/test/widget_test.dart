@@ -1,8 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/journal.dart';
+import 'package:diurn/local/local_store.dart';
 
 Entry _entry(String date, String note) => Entry(
       id: 1,
@@ -79,6 +81,29 @@ void main() {
       [media('/remote/same', 'same.jpg', null, null)],
     );
     expect(undated.length, 2);
+  });
+
+  test('local media config persists album scope and remote toggle', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = LocalStore('content://notes');
+    var config = await store.mediaConfig();
+    expect(config.scope, 'all');
+    expect(config.albumIds, isEmpty);
+    expect(config.remoteEnabled, isTrue);
+
+    final settings = await store.settings();
+    await store.saveSettings({
+      ...settings['profile'] as Map<String, dynamic>,
+      'local_media_scope': 'selected',
+      'local_media_albums': ['camera', 'screenshots'],
+      'remote_media_enabled': false,
+      'day_offset_hours': 3,
+    }, []);
+    config = await store.mediaConfig();
+    expect(config.scope, 'selected');
+    expect(config.albumIds, {'camera', 'screenshots'});
+    expect(config.remoteEnabled, isFalse);
+    expect(config.dayOffsetHours, 3);
   });
 
   test('local entry template renders date and question variables', () {

@@ -143,6 +143,21 @@ class LocalStore implements LocalBackend {
         0;
   }
 
+  @override
+  Future<LocalMediaConfig> mediaConfig() async {
+    final data = await _readData();
+    final profile = data['profile'] as Map<String, dynamic>;
+    return LocalMediaConfig(
+      dayOffsetHours:
+          (profile['day_offset_hours'] as num?)?.toInt() ?? 0,
+      scope: profile['local_media_scope'] as String? ?? 'all',
+      albumIds: ((profile['local_media_albums'] as List?) ?? const [])
+          .map((id) => '$id')
+          .toSet(),
+      remoteEnabled: profile['remote_media_enabled'] != false,
+    );
+  }
+
   static final _noteName = RegExp(r'^(\d{4}-\d{2}-\d{2})\.md$');
   Future<List<SafDocumentFile>>? _listInFlight;
 

@@ -19,9 +19,11 @@ independent — no vault layout is imposed:
 Remote credentials also stay device-local. The Rust server remains available
 through **Connect to a remote server** on the storage screen. Local mode also
 reads the Android gallery directly through MediaStore, with native thumbnails
-and video playback. When remote media is configured, both sources appear
-together; exact filename + capture-minute matches collapse to the local copy
-for performance.
+and video playback. **Settings → Storage → Local media** selects either the
+whole gallery or specific albums, so Downloads and screenshots can be excluded.
+When remote media is configured, both sources appear together; its adjacent
+toggle can disable remote media without removing the connection. Exact filename
++ capture-minute matches collapse to the local copy for performance.
 
 ## Features
 

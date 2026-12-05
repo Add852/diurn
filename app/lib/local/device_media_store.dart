@@ -5,11 +5,12 @@ import '../api.dart';
 /// Android device-gallery media through MediaStore (photo_manager).
 /// Independent of the notes folder and of any remote server.
 class DeviceMediaStore {
-  final Future<int> Function() _readDayOffset;
+  final Future<LocalMediaConfig> Function() _readConfig;
   List<MediaFile>? _cache;
   DateTime? _cacheTime;
+  String _cacheSignature = '';
 
-  DeviceMediaStore(this._readDayOffset);
+  DeviceMediaStore(this._readConfig);
 
   /// Every tab initializes together, but Android allows only one permission
   /// request at a time. Share the same request across all callers instead of
@@ -49,52 +50,91 @@ class DeviceMediaStore {
       '${_ymd(d)} ${d.hour.toString().padLeft(2, '0')}:'
       '${d.minute.toString().padLeft(2, '0')}';
 
-  Future<int> _count() async {
-    await _permission();
+  Future<List<AssetEntity>> _assets(LocalMediaConfig config) async {
+    final selected = config.scope == 'selected';
     final paths = await PhotoManager.getAssetPathList(
-      hasAll: true,
-      onlyAll: true,
+      hasAll: !selected,
+      onlyAll: !selected,
       type: RequestType.common,
     );
-    if (paths.isEmpty) return 0;
-    return paths.first.assetCountAsync;
+    final assets = <String, AssetEntity>{};
+    for (final album in paths) {
+      if (selected && !config.albumIds.contains(album.id)) continue;
+      final count = await album.assetCountAsync;
+      if (count == 0) continue;
+      for (final asset in await album.getAssetListPaged(page: 0, size: count)) {
+        assets[asset.id] = asset;
+      }
+    }
+    return assets.values.toList();
+  }
+
+  Future<int> _count() async {
+    await _permission();
+    final config = await _readConfig();
+    final selected = config.scope == 'selected';
+    final paths = await PhotoManager.getAssetPathList(
+      hasAll: !selected,
+      onlyAll: !selected,
+      type: RequestType.common,
+    );
+    var count = 0;
+    for (final album in paths) {
+      if (!selected || config.albumIds.contains(album.id)) {
+        count += await album.assetCountAsync;
+      }
+    }
+    return count;
+  }
+
+  /// Albums available for the Settings → Local media picker.
+  Future<List<MediaAlbum>> albums() async {
+    await _permission();
+    final paths = await PhotoManager.getAssetPathList(
+      hasAll: false,
+      type: RequestType.common,
+    );
+    final out = <MediaAlbum>[];
+    for (final album in paths) {
+      out.add(MediaAlbum(
+        id: album.id,
+        name: album.name,
+        count: await album.assetCountAsync,
+      ));
+    }
+    out.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return out;
   }
 
   Future<List<MediaFile>> files({String? date, bool refresh = false}) async {
+    final config = await _readConfig();
+    final ids = config.albumIds.toList()..sort();
+    final signature = '${config.scope}|${ids.join(',')}';
     final cached = _cache;
     if (!refresh &&
         cached != null &&
         _cacheTime != null &&
+        signature == _cacheSignature &&
         DateTime.now().difference(_cacheTime!) < const Duration(seconds: 30)) {
       return cached.where((f) => date == null || f.date == date).toList();
     }
     await _permission();
-    final paths = await PhotoManager.getAssetPathList(
-      hasAll: true,
-      onlyAll: true,
-      type: RequestType.common,
-    );
-    if (paths.isEmpty) {
+    if (config.scope == 'selected' && config.albumIds.isEmpty) {
       _cache = <MediaFile>[];
       _cacheTime = DateTime.now();
+      _cacheSignature = signature;
       return const [];
     }
-    final album = paths.first;
-    final count = await album.assetCountAsync;
-    if (count == 0) {
-      _cache = <MediaFile>[];
-      _cacheTime = DateTime.now();
-      return const [];
-    }
-    final assets = await album.getAssetListPaged(page: 0, size: count);
-    final offset = await _readDayOffset();
+    final assets = await _assets(config);
     final out = <MediaFile>[];
     for (final asset in assets) {
       if (asset.type != AssetType.image && asset.type != AssetType.video) {
         continue;
       }
       final instant = asset.createDateTime;
-      final journalDay = instant.subtract(Duration(hours: offset));
+      final journalDay = instant.subtract(
+        Duration(hours: config.dayOffsetHours),
+      );
       final day = _ymd(journalDay);
       final video = asset.type == AssetType.video;
       out.add(MediaFile(
@@ -115,6 +155,7 @@ class DeviceMediaStore {
     });
     _cache = out;
     _cacheTime = DateTime.now();
+    _cacheSignature = signature;
     // Cache the full library even when the caller needs one day, otherwise a
     // form-strip query would briefly hide every other day from the media tab.
     return out.where((f) => date == null || f.date == date).toList();
@@ -134,5 +175,6 @@ class DeviceMediaStore {
   void clear() {
     _cache = null;
     _cacheTime = null;
+    _cacheSignature = '';
   }
 }
