@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -5,6 +6,7 @@ import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/journal.dart';
 import 'package:diurn/local/local_store.dart';
+import 'package:diurn/settings.dart';
 
 Entry _entry(String date, String note) => Entry(
       id: 1,
@@ -104,6 +106,40 @@ void main() {
     expect(config.albumIds, {'camera', 'screenshots'});
     expect(config.remoteEnabled, isFalse);
     expect(config.dayOffsetHours, 3);
+  });
+
+  testWidgets('Settings save persists local media choices', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = LocalStore('content://notes');
+    final initial = await store.settings();
+    await store.saveSettings({
+      ...initial['profile'] as Map<String, dynamic>,
+      'local_media_scope': 'selected',
+      'local_media_albums': ['camera'],
+      'remote_media_enabled': false,
+    }, []);
+    final saveTrigger = ValueNotifier<int>(0);
+    addTearDown(saveTrigger.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SettingsScreen(
+          api: Api('', local: store),
+          saveTrigger: saveTrigger,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('1 album selected'), findsOneWidget);
+
+    // Change storage behind the form's back: saving must write the choices
+    // held by the form, not silently retain the older persisted values.
+    await store.resetDefaults();
+    saveTrigger.value++;
+    await tester.pumpAndSettle();
+    final config = await store.mediaConfig();
+    expect(config.scope, 'selected');
+    expect(config.albumIds, {'camera'});
+    expect(config.remoteEnabled, isFalse);
   });
 
   test('local entry template renders date and question variables', () {

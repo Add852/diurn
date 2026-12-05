@@ -238,6 +238,12 @@ class _SettingsFormState extends State<_SettingsForm> {
       'grid_scale': (_profile['grid_scale'] as num?)?.toInt() ?? 100,
       'journal_grid_scale':
           (_profile['journal_grid_scale'] as num?)?.toInt() ?? 100,
+      if (widget.api.isLocal) ...{
+        'local_media_scope': _profile['local_media_scope'] ?? 'all',
+        'local_media_albums': List<String>.from(
+            _profile['local_media_albums'] as List? ?? const []),
+        'remote_media_enabled': _profile['remote_media_enabled'] != false,
+      },
     };
     try {
       await widget.api.saveSettings(
@@ -264,9 +270,9 @@ class _SettingsFormState extends State<_SettingsForm> {
       builder: (context) => AlertDialog(
         title: const Text('Clear media cache?'),
         content: const Text(
-            'Removes cached media entries and generated thumbnails. Journal '
-            'notes and the original files are untouched — everything '
-            're-indexes on the next visit to the Media tab.'),
+            'Clears downloaded and generated thumbnails on this device and '
+            'on the active remote server. Journal notes and original media '
+            'are untouched.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -280,9 +286,9 @@ class _SettingsFormState extends State<_SettingsForm> {
     if (yes != true) return;
     setState(() => _saving = true);
     try {
-      final n = await widget.api.clearMediaCache();
+      await widget.api.clearMediaCache();
       if (!mounted) return;
-      _flash('Cleared $n cached media entries');
+      _flash('Media cache cleared');
     } catch (e) {
       if (!mounted) return;
       _fail('$e');
@@ -450,6 +456,12 @@ class _SettingsFormState extends State<_SettingsForm> {
         if (profile['grid_scale'] != null) 'grid_scale': profile['grid_scale'],
         if (profile['journal_grid_scale'] != null)
           'journal_grid_scale': profile['journal_grid_scale'],
+        if (widget.api.isLocal && profile['local_media_scope'] != null)
+          'local_media_scope': profile['local_media_scope'],
+        if (widget.api.isLocal && profile['local_media_albums'] != null)
+          'local_media_albums': profile['local_media_albums'],
+        if (widget.api.isLocal && profile['remote_media_enabled'] != null)
+          'remote_media_enabled': profile['remote_media_enabled'],
       };
       await widget.api.saveSettings(safe, questions);
       applied.addAll([
@@ -462,6 +474,11 @@ class _SettingsFormState extends State<_SettingsForm> {
           'accent_color',
           'grid_scale',
           'journal_grid_scale',
+          if (widget.api.isLocal) ...[
+            'local_media_scope',
+            'local_media_albums',
+            'remote_media_enabled',
+          ],
         ])
           if (safe[k] != null) k,
       ]);

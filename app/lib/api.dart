@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'local/device_media_store.dart';
+import 'widgets/disk_image.dart';
 
 /// Top-level so [compute] can run it on a background isolate.
 dynamic _parseLargeJson(String text) => jsonDecode(text);
@@ -468,16 +469,19 @@ class Api {
     return list.map(MediaFile.fromJson).toList();
   }
 
-  /// POST /api/media/cache/clear — drop cached media rows + generated thumbs.
-  /// Returns the number of cleared cache rows.
+  /// Clear this device's thumbnail byte cache, plus the remote server's
+  /// generated cache when that server is in use. Original media is untouched.
   Future<int> clearMediaCache() async {
+    final localBytes = await MediaBytesCache.instance.clear();
     if (local != null) {
       _device.clear();
-      if (remoteMedia != null) return remoteMedia!.clearMediaCache();
-      return 0;
+      if (await _useRemoteMedia) {
+        return localBytes + await remoteMedia!.clearMediaCache();
+      }
+      return localBytes;
     }
     final v = await _send('POST', '/api/media/cache/clear', {}, null);
-    return (v is Map ? v['cleared'] : 0) as int? ?? 0;
+    return localBytes + ((v is Map ? v['cleared'] : 0) as int? ?? 0);
   }
 
   /// GET /api/form

@@ -80,6 +80,23 @@ class MediaBytesCache {
     }
   }
 
+  /// Remove app-private downloaded/generated thumbnail bytes. Original local
+  /// media is never touched. Returns the number of deleted cache files.
+  Future<int> clear() async {
+    if (kIsWeb) return 0;
+    final d = await dir;
+    if (d == null) return 0;
+    try {
+      final count = await d.list().where((e) => e is File).length;
+      if (await d.exists()) await d.delete(recursive: true);
+      if (identical(_dir, d)) _dir = null;
+      _totalBytes = 0;
+      return count;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<int> _dirSize(Directory d) async {
     var total = 0;
     try {
