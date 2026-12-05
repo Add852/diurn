@@ -1,23 +1,24 @@
 import 'dart:convert';
 
 import 'package:saf/saf.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../format.dart';
 
-/// Serverless storage in a user-selected SAF vault.
-///
-/// Notes are `{vault}/YYYY-MM-DD.md`; settings are
-/// `{vault}/.diurn/settings.json`; the template is
-/// `{vault}/.diurn/template.md`. Syncthing/Obsidian-style tools can sync the
-/// folder without Diurn knowing about them.
-class LocalVaultStore implements LocalBackend {
+/// Serverless local storage: configuration lives in app-private preferences;
+/// notes live in an independently selected SAF folder. No vault structure is
+/// imposed, and no .diurn directory is written into user files.
+class LocalStore implements LocalBackend {
   @override
-  final String vaultUri;
+  final String notesUri;
   final Saf _saf;
-  Map<String, dynamic>? _cached;
 
-  LocalVaultStore(this.vaultUri, {Saf? saf}) : _saf = saf ?? Saf();
+  LocalStore(this.notesUri, {Saf? saf}) : _saf = saf ?? Saf();
+
+  static const _profileKey = 'local_profile_json';
+  static const _questionsKey = 'local_questions_json';
+  static const _templateKey = 'local_template_md';
 
   static const defaultTemplate =
       '---\ndayOfWeek: \$date("dddd")\n---\n\n'
@@ -41,84 +42,63 @@ class LocalVaultStore implements LocalBackend {
           },
       ];
 
-  Map<String, dynamic> _defaults() => {
-        'profile': {
-          'id': 1,
-          'name': 'Local vault',
-          'daily_note_folder': vaultUri,
-          'template_note_path': '.diurn/template.md',
-          'media_enabled': 0,
-          'media_folder': '',
-          'timezone': 'UTC',
-          'day_offset_hours': 0,
-          'theme_mode': 'system',
-          'accent_color': '#22c55e',
-          'grid_scale': 100,
-          'journal_grid_scale': 100,
-        },
-        'questions': defaultQuestions(),
+  Map<String, dynamic> _defaultProfile() => {
+        'id': 1,
+        'name': 'Local',
+        'daily_note_folder': notesUri,
+        'template_note_path': 'app://template',
+        'media_enabled': 0,
+        'media_folder': '',
+        'timezone': 'UTC',
+        'day_offset_hours': 0,
+        'theme_mode': 'system',
+        'accent_color': '#22c55e',
+        'grid_scale': 100,
+        'journal_grid_scale': 100,
       };
 
   Future<Map<String, dynamic>> _readData() async {
-    if (_cached != null) return _cached!;
-    try {
-      final doc = await _saf.child(vaultUri, const ['.diurn', 'settings.json']);
-      if (doc == null) {
-        final fresh = _defaults();
-        await _writeData(fresh);
-        await _writeTemplate(defaultTemplate);
-        return fresh;
+    final prefs = await SharedPreferences.getInstance();
+    final profileText = prefs.getString(_profileKey);
+    final questionsText = prefs.getString(_questionsKey);
+    if (profileText == null || questionsText == null) {
+      final fresh = {
+        'profile': _defaultProfile(),
+        'questions': defaultQuestions(),
+      };
+      await _writeData(fresh);
+      if (!prefs.containsKey(_templateKey)) {
+        await prefs.setString(_templateKey, defaultTemplate);
       }
-      final bytes = await _saf.readFileBytes(doc.uri);
-      _cached = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      return _cached!;
-    } catch (e) {
-      throw ApiException('Could not read the local vault settings: $e');
+      return fresh;
     }
+    return {
+      'profile': jsonDecode(profileText) as Map<String, dynamic>,
+      'questions': jsonDecode(questionsText) as List<dynamic>,
+    };
   }
 
   Future<void> _writeData(Map<String, dynamic> data) async {
-    try {
-      final dir = await _saf.mkdirp(vaultUri, const ['.diurn']);
-      await _saf.writeFileBytes(
-        dir.uri,
-        'settings.json',
-        'application/json',
-        utf8.encode(const JsonEncoder.withIndent('  ').convert(data)),
-        overwrite: true,
-      );
-      _cached = data;
-    } catch (e) {
-      throw ApiException('Could not save the local vault settings: $e');
-    }
-  }
-
-  Future<void> _writeTemplate(String content) async {
-    final dir = await _saf.mkdirp(vaultUri, const ['.diurn']);
-    await _saf.writeFileBytes(
-      dir.uri,
-      'template.md',
-      'text/markdown',
-      utf8.encode(content),
-      overwrite: true,
-    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_profileKey, jsonEncode(data['profile']));
+    await prefs.setString(_questionsKey, jsonEncode(data['questions']));
   }
 
   @override
   Future<String> templateContent() async {
-    await _readData();
-    final doc = await _saf.child(vaultUri, const ['.diurn', 'template.md']);
-    if (doc == null) return defaultTemplate;
-    return utf8.decode(await _saf.readFileBytes(doc.uri));
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_templateKey) ?? defaultTemplate;
   }
 
   @override
   Future<Map<String, dynamic>> settings() async {
     final data = await _readData();
-    final copy = jsonDecode(jsonEncode(data)) as Map<String, dynamic>;
-    copy['user'] = {'username': 'local'};
-    copy['template_content'] = await templateContent();
-    return copy;
+    return {
+      'user': {'username': 'local'},
+      'profile': jsonDecode(jsonEncode(data['profile'])),
+      'questions': jsonDecode(jsonEncode(data['questions'])),
+      'template_content': await templateContent(),
+    };
   }
 
   @override
@@ -131,31 +111,41 @@ class LocalVaultStore implements LocalBackend {
     data['profile'] = {
       ...(data['profile'] as Map<String, dynamic>),
       ...profile,
-      // The vault root and template location are structural, not editable
-      // server paths in local mode.
-      'daily_note_folder': vaultUri,
-      'template_note_path': '.diurn/template.md',
+      // Independent locations, not server paths or a vault convention.
+      'daily_note_folder': notesUri,
+      'template_note_path': 'app://template',
     };
     data['questions'] = questions;
     await _writeData(data);
-    if (templateContent != null) await _writeTemplate(templateContent);
+    if (templateContent != null) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_templateKey, templateContent);
+    }
   }
 
   @override
   Future<void> resetDefaults() async {
-    await _writeData(_defaults());
-    await _writeTemplate(defaultTemplate);
+    await _writeData({
+      'profile': _defaultProfile(),
+      'questions': defaultQuestions(),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_templateKey, defaultTemplate);
   }
 
   static final _noteName = RegExp(r'^(\d{4}-\d{2}-\d{2})\.md$');
 
   Future<List<SafDocumentFile>> _noteDocs({String? date}) async {
-    final docs = await _saf.list(vaultUri);
-    return docs.where((d) {
-      if (d.isDir) return false;
-      final match = _noteName.firstMatch(d.name);
-      return match != null && (date == null || match.group(1) == date);
-    }).toList();
+    try {
+      final docs = await _saf.list(notesUri);
+      return docs.where((d) {
+        if (d.isDir) return false;
+        final match = _noteName.firstMatch(d.name);
+        return match != null && (date == null || match.group(1) == date);
+      }).toList();
+    } catch (e) {
+      throw ApiException('Could not read the notes folder: $e');
+    }
   }
 
   @override
@@ -220,7 +210,7 @@ class LocalVaultStore implements LocalBackend {
     Map<String, String> answers, {
     bool overwrite = false,
   }) async {
-    final existing = await _saf.child(vaultUri, ['$date.md']);
+    final existing = await _saf.child(notesUri, ['$date.md']);
     if (existing != null && !overwrite) throw EntryExistsException();
     final data = await _readData();
     final questions = (data['questions'] as List).cast<Map<String, dynamic>>();
@@ -229,7 +219,7 @@ class LocalVaultStore implements LocalBackend {
     if (parsed == null) throw ApiException('Invalid date');
     final rendered = renderEntryTemplate(template, parsed, questions, answers);
     await _saf.writeFileBytes(
-      vaultUri,
+      notesUri,
       '$date.md',
       'text/markdown',
       utf8.encode(rendered),
@@ -241,7 +231,7 @@ class LocalVaultStore implements LocalBackend {
   @override
   Future<void> updateEntry(String date, String markdown) async {
     await _saf.writeFileBytes(
-      vaultUri,
+      notesUri,
       '$date.md',
       'text/markdown',
       utf8.encode(markdown),
@@ -251,7 +241,7 @@ class LocalVaultStore implements LocalBackend {
 
   @override
   Future<void> deleteEntry(String date) async {
-    final doc = await _saf.child(vaultUri, ['$date.md']);
+    final doc = await _saf.child(notesUri, ['$date.md']);
     if (doc == null) throw ApiException('Entry not found');
     await _saf.delete(doc.uri);
   }

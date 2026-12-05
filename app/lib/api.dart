@@ -106,10 +106,10 @@ class MediaFile {
   bool get isImage => type == 'image';
 }
 
-/// Storage backend for serverless mode. Implemented by LocalVaultStore;
+/// Storage backend for serverless mode. Implemented by LocalStore;
 /// kept here so Api remains the single surface used by all screens.
 abstract class LocalBackend {
-  String get vaultUri;
+  String get notesUri;
   Future<List<Entry>> entries({String? year, String? month, String? date});
   Future<List<String>> entryDates();
   Future<FormInfo> form();
@@ -133,7 +133,7 @@ class Api {
   Api(this.baseUrl, {this.username, this.password, this.local});
 
   bool get isLocal => local != null;
-  String get vaultUri => local?.vaultUri ?? '';
+  String get notesUri => local?.notesUri ?? '';
 
   /// base64(user:pass) — HTTP Basic for JSON calls; ?auth= fallback for
   /// <img>/<video> tags which cannot send headers.

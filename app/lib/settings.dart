@@ -600,8 +600,8 @@ class _SettingsFormState extends State<_SettingsForm> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.folder_outlined),
-            title: const Text('Local vault'),
-            subtitle: Text(widget.api.vaultUri,
+            title: const Text('Notes folder'),
+            subtitle: Text(widget.api.notesUri,
                 style: const TextStyle(fontSize: 11)),
           )
         else ...[
@@ -943,11 +943,11 @@ class _SettingsFormState extends State<_SettingsForm> {
       padding: const EdgeInsets.all(16),
       children: [
         if (widget.api.isLocal) ...[
-          _section('Local vault'),
+          _section('Local storage'),
           ListTile(
             leading: const Icon(Icons.folder_outlined),
             title: const Text('Change storage'),
-            subtitle: const Text('Choose another vault or connect remotely'),
+            subtitle: const Text('Choose another notes folder or connect remotely'),
             onTap: () => widget.onChangeServer?.call(),
           ),
           const SizedBox(height: 8),

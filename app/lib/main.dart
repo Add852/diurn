@@ -8,14 +8,14 @@ import 'api.dart';
 import 'connect_form.dart';
 import 'form.dart';
 import 'journal.dart';
-import 'local/vault_store.dart';
+import 'local/local_store.dart';
 import 'media_screen.dart';
 import 'settings.dart';
 
 const _kPrefUrl = 'server_url';
 const _kPrefUser = 'server_user';
 const _kPrefPass = 'server_pass';
-const _kPrefVault = 'vault_uri';
+const _kPrefNotesDir = 'notes_dir_uri';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -210,9 +210,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _savedUrl = prefs.getString(_kPrefUrl) ?? kDefaultUrl;
     _savedUser = prefs.getString(_kPrefUser);
     _savedPass = prefs.getString(_kPrefPass);
-    final vault = prefs.getString(_kPrefVault);
-    if (vault != null) {
-      await _openVault(vault);
+    final notesUri = prefs.getString(_kPrefNotesDir);
+    if (notesUri != null) {
+      await _openLocal(notesUri);
       return;
     }
     if (!mounted) return;
@@ -225,10 +225,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openVault(String uri) async {
+  Future<void> _openLocal(String uri) async {
     try {
-      final api = Api('', local: LocalVaultStore(uri));
-      // Validates the persisted grant and initializes .diurn on first use.
+      final api = Api('', local: LocalStore(uri));
+      // Validates the persisted grant and initializes app-local defaults.
       await api.settings();
       if (!mounted) return;
       setState(() {
@@ -247,13 +247,13 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _chooseVault() async {
+  Future<void> _chooseNotesFolder() async {
     try {
       final picked = await Saf().pickDirectory();
       if (picked == null || !mounted) return;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_kPrefVault, picked.uri);
-      await _openVault(picked.uri);
+      await prefs.setString(_kPrefNotesDir, picked.uri);
+      await _openLocal(picked.uri);
     } catch (e) {
       if (mounted) setState(() => _storageError = '$e');
     }
@@ -422,7 +422,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(height: 8),
                         const Text(
                           'Your journal, local by default. Choose a folder for '
-                          'notes and settings; sync it with any tool you like.',
+                          'notes. Settings stay on this device and can be '
+                          'imported or exported whenever you need them.',
                           textAlign: TextAlign.center,
                         ),
                         if (_storageError != null) ...[
@@ -433,9 +434,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         ],
                         const SizedBox(height: 24),
                         FilledButton.icon(
-                          onPressed: _chooseVault,
+                          onPressed: _chooseNotesFolder,
                           icon: const Icon(Icons.folder_open),
-                          label: const Text('Choose local vault'),
+                          label: const Text('Choose notes folder'),
                         ),
                         const SizedBox(height: 8),
                         TextButton.icon(

@@ -1,27 +1,25 @@
 # diurn — Flutter + Rust
 
-Cross-platform Flutter apps with a **local-first vault** on Android and an
+Cross-platform Flutter apps with **local-first storage** on Android and an
 optional self-hosted Rust server for remote storage/media. Replaces the
 previous Next.js app (preserved on the [`legacy`](../../tree/legacy) branch).
 
-## Local vault (Android)
+## Local storage (Android)
 
-Fresh installs start without a server or account. Choose any folder through
-Android's Storage Access Framework; the permission persists across launches.
+Fresh installs start without a server or account. Notes and configuration are
+independent — no vault layout is imposed:
 
-```text
-Diurn/                  # user-selected vault
-  YYYY-MM-DD.md         # journal notes
-  .diurn/
-    settings.json       # profile, questions, appearance
-    template.md         # entry template
-```
+- **Notes:** any folder selected through Android's Storage Access Framework,
+  stored as `YYYY-MM-DD.md`. The permission persists across launches, and the
+  folder can be synced with Syncthing or any other file-sync tool.
+- **Configuration:** profile, questions, appearance, and the entry template
+  live in app-private preferences on each device. Use Settings → Import /
+  export to move configuration between devices with different filesystems.
 
-The folder can be synced with Syncthing or any other file-sync tool. Remote
-credentials, when used, stay device-local. The Rust server remains available
+Remote credentials also stay device-local. The Rust server remains available
 through **Connect to a remote server** on the storage screen. Device-gallery
 media and local/remote media deduplication are the next local-first milestone;
-local vault mode currently covers notes, settings, questions, and templates.
+local mode currently covers notes, settings, questions, and templates.
 
 ## Features
 
@@ -67,7 +65,7 @@ flutter pub get
 flutter run --dart-define=DIURN_URL=http://192.168.1.20:12321
 ```
 
-The app opens on Journal. New installs choose a local vault; existing remote
+The app opens on Journal. New installs choose a notes folder; existing remote
 installs still open their saved server automatically. To build a release APK,
 use `flutter build apk --release` (debug mode is not representative of
 performance).
