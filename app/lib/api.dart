@@ -140,6 +140,7 @@ class LocalMediaConfig {
 abstract class LocalBackend {
   String get notesUri;
   Future<List<Entry>> entries({String? year, String? month, String? date});
+  Future<List<Entry>> cachedEntries();
   Future<List<String>> entryDates();
   Future<FormInfo> form();
   Future<String> createEntry(String date, Map<String, String> answers,
@@ -356,6 +357,12 @@ class Api {
   Future<List<MediaAlbum>> localAlbums() {
     if (local == null) throw ApiException('Local media is not configured');
     return _device.albums();
+  }
+
+  /// Last successfully read local entries, used to paint before SAF I/O.
+  Future<List<Entry>> cachedEntries() async {
+    if (local != null) return local!.cachedEntries();
+    return const [];
   }
 
   /// GET /api/entries?year=&month=&date= — journal days, newest first.

@@ -85,6 +85,7 @@ class _JournalScreenState extends State<JournalScreen> {
   late Future<(List<Entry>, Map<String, List<MediaFile>>, bool)> _future;
   Timer? _pollTimer;
   int _polls = 0;
+  bool _refreshingNotes = false;
 
   // search/filter — client-side over the already-loaded entries
   final TextEditingController _search = TextEditingController();
@@ -113,7 +114,7 @@ class _JournalScreenState extends State<JournalScreen> {
   @override
   void initState() {
     super.initState();
-    _future = _load();
+    _future = _load(useCache: true);
     widget.refreshSignal?.addListener(_reload);
     widget.gridScale?.addListener(_onScale);
   }
@@ -127,13 +128,30 @@ class _JournalScreenState extends State<JournalScreen> {
   /// pinned search header height: field row + optional filter chips row
   double get _searchExtent => _filters.isEmpty ? 62 : 110;
 
-  Future<(List<Entry>, Map<String, List<MediaFile>>, bool)> _load() async {
-    // Notes are the primary content — never hold them behind gallery
-    // permission prompts or remote media initialization. Covers load after.
-    final entries = await widget.api.entries();
-    _last = (entries, <String, List<MediaFile>>{}, false);
-    unawaited(_reloadCovers());
-    return _last!;
+  Future<(List<Entry>, Map<String, List<MediaFile>>, bool)> _load(
+      {bool useCache = false}) async {
+    // Paint the last successful SAF snapshot immediately, then reconcile it
+    // with the notes folder. Only the first-ever launch needs a full spinner.
+    var showedCached = false;
+    if (useCache && widget.api.isLocal) {
+      final cached = await widget.api.cachedEntries();
+      if (cached.isNotEmpty && mounted) {
+        showedCached = true;
+        _last = (cached, _last?.$2 ?? const {}, _last?.$3 ?? false);
+        setState(() => _refreshingNotes = true);
+        unawaited(_reloadCovers());
+      }
+    }
+    try {
+      final entries = await widget.api.entries();
+      _last = (entries, _last?.$2 ?? const {}, _last?.$3 ?? false);
+      if (!showedCached) unawaited(_reloadCovers());
+      return _last!;
+    } finally {
+      if (showedCached && mounted) {
+        setState(() => _refreshingNotes = false);
+      }
+    }
   }
 
   void _reload() {
@@ -146,7 +164,12 @@ class _JournalScreenState extends State<JournalScreen> {
 
   /// while the server scans, poll so card backgrounds arrive as they index
   Future<void> _poll() async {
-    final (_, _, scanning) = await _future;
+    final bool scanning;
+    try {
+      scanning = (await _future).$3;
+    } catch (_) {
+      return; // cached entries remain usable when a fresh SAF read fails
+    }
     if (!mounted) return;
     _pollTimer?.cancel();
     if (scanning && _polls < 600) {
@@ -204,7 +227,6 @@ class _JournalScreenState extends State<JournalScreen> {
         final current = _last;
         if (current != null) {
           _last = (current.$1, byDate, scanning);
-          _future = Future.value(_last);
         }
       });
       _poll();
@@ -404,7 +426,7 @@ class _JournalScreenState extends State<JournalScreen> {
       child: FutureBuilder<(List<Entry>, Map<String, List<MediaFile>>, bool)>(
         future: _future,
         builder: (context, snap) {
-          final data = snap.data ?? _last;
+          final data = _last ?? snap.data;
           if (data == null) {
             if (snap.hasError) return Center(child: Text('${snap.error}'));
             return const Center(child: CircularProgressIndicator());
@@ -422,7 +444,7 @@ class _JournalScreenState extends State<JournalScreen> {
         return CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            if (scanning)
+            if (scanning || _refreshingNotes)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),

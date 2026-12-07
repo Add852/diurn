@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
@@ -14,8 +17,10 @@ class LocalStore implements LocalBackend {
   @override
   final String notesUri;
   final Saf _saf;
+  final Directory? cacheDirectory;
 
-  LocalStore(this.notesUri, {Saf? saf}) : _saf = saf ?? Saf();
+  LocalStore(this.notesUri, {Saf? saf, this.cacheDirectory})
+      : _saf = saf ?? Saf();
 
   static const _profileKey = 'local_profile_json';
   static const _questionsKey = 'local_questions_json';
@@ -189,34 +194,89 @@ class LocalStore implements LocalBackend {
     }).toList();
   }
 
+  Future<File> _entryCacheFile() async {
+    final base = cacheDirectory ?? await getApplicationCacheDirectory();
+    await base.create(recursive: true);
+    return File('${base.path}/journal_entries.json');
+  }
+
+  @override
+  Future<List<Entry>> cachedEntries() async {
+    try {
+      final file = await _entryCacheFile();
+      final payload = jsonDecode(await file.readAsString())
+          as Map<String, dynamic>;
+      if (payload['notesUri'] != notesUri) return const [];
+      return (payload['entries'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(Entry.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _cacheEntries(List<Entry> entries) async {
+    try {
+      final file = await _entryCacheFile();
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsString(jsonEncode({
+        'notesUri': notesUri,
+        'entries': [
+          for (final entry in entries)
+            {
+              'id': entry.id,
+              'date': entry.date,
+              'rendered_markdown': entry.markdown,
+              '_fs_only': entry.fsOnly,
+            },
+        ],
+      }));
+      await temp.rename(file.path);
+    } catch (_) {
+      // A cache failure must not make the actual notes unavailable.
+    }
+  }
+
   @override
   Future<List<Entry>> entries({String? year, String? month, String? date}) async {
-    final docs = await _noteDocs(date: date);
-    final out = <Entry>[];
-    for (final doc in docs) {
+    final docs = (await _noteDocs(date: date)).where((doc) {
       final day = _noteName.firstMatch(doc.name)!.group(1)!;
-      if (year != null && !day.startsWith(year)) continue;
-      if (month != null && day.substring(5, 7) != month.padLeft(2, '0')) {
-        continue;
+      return (year == null || day.startsWith(year)) &&
+          (month == null || day.substring(5, 7) == month.padLeft(2, '0'));
+    }).toList();
+    final out = <Entry>[];
+    // SAF reads are comparatively slow. Small batches allow useful
+    // parallelism without flooding Android's document provider.
+    for (var start = 0; start < docs.length; start += 8) {
+      final batch = await Future.wait(
+        docs.skip(start).take(8).map((doc) async {
+          final day = _noteName.firstMatch(doc.name)!.group(1)!;
+          try {
+            final text = utf8.decode(await _saf.readFileBytes(doc.uri),
+                allowMalformed: true);
+            return text.isEmpty ? null : (day, text);
+          } catch (e) {
+            // One broken/unreadable note must not take down the journal.
+            debugPrint('Diurn: could not read ${doc.name}: $e');
+            return null;
+          }
+        }),
+      );
+      for (final note in batch) {
+        if (note == null) continue;
+        out.add(Entry(
+          id: out.length + 1,
+          date: note.$1,
+          markdown: note.$2,
+          fsOnly: false,
+        ));
       }
-      String text;
-      try {
-        text = utf8.decode(await _saf.readFileBytes(doc.uri),
-            allowMalformed: true);
-      } catch (e) {
-        // One broken/unreadable note must not take down the whole journal.
-        debugPrint('Diurn: could not read ${doc.name}: $e');
-        continue;
-      }
-      if (text.isEmpty) continue;
-      out.add(Entry(
-        id: out.length + 1,
-        date: day,
-        markdown: text,
-        fsOnly: false,
-      ));
     }
     out.sort((a, b) => b.date.compareTo(a.date));
+    if (year == null && month == null && date == null) {
+      unawaited(_cacheEntries(out));
+    }
     return out;
   }
 

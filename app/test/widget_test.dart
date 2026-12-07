@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +17,25 @@ Entry _entry(String date, String note) => Entry(
       markdown: note,
       fsOnly: false,
     );
+
+class _CachedJournalApi extends Api {
+  final freshEntries = Completer<List<Entry>>();
+  _CachedJournalApi() : super('', local: LocalStore('content://notes'));
+
+  @override
+  Future<List<Entry>> cachedEntries() async =>
+      [_entry('2026-01-10', 'Cached note')];
+
+  @override
+  Future<List<Entry>> entries({String? year, String? month, String? date}) =>
+      freshEntries.future;
+
+  @override
+  Future<List<MediaFile>> mediaDays() async => [];
+
+  @override
+  Future<(bool, int)> mediaStatus() async => (false, 0);
+}
 
 void main() {
   test('filterEntries: query matches body, date, and metadata values', () {
@@ -83,6 +105,41 @@ void main() {
       [media('/remote/same', 'same.jpg', null, null)],
     );
     expect(undated.length, 2);
+  });
+
+  test('local journal cache is scoped to the notes folder', () async {
+    final temp = await Directory.systemTemp.createTemp('diurn-journal-cache');
+    addTearDown(() => temp.delete(recursive: true));
+    await File('${temp.path}/journal_entries.json').writeAsString(
+      '{"notesUri":"content://notes","entries":['
+      '{"id":1,"date":"2026-01-10",'
+      '"rendered_markdown":"Cached note","_fs_only":false}]}',
+    );
+    final store = LocalStore('content://notes', cacheDirectory: temp);
+    final cached = await store.cachedEntries();
+    expect(cached.single.date, '2026-01-10');
+    expect(cached.single.markdown, 'Cached note');
+    final other = LocalStore('content://other', cacheDirectory: temp);
+    expect(await other.cachedEntries(), isEmpty);
+  });
+
+  testWidgets('journal paints cached notes while fresh entries load',
+      (tester) async {
+    final api = _CachedJournalApi();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: JournalScreen(api: api)),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('January 2026'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    api.freshEntries.complete([_entry('2026-02-10', 'Fresh note')]);
+    await tester.pumpAndSettle();
+    expect(find.text('February 2026'), findsOneWidget);
+    expect(find.text('January 2026'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
   test('local media config persists album scope and remote toggle', () async {

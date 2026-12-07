@@ -11,7 +11,9 @@ independent — no vault layout is imposed:
 
 - **Notes:** any folder selected through Android's Storage Access Framework,
   stored as `YYYY-MM-DD.md`. The permission persists across launches, and the
-  folder can be synced with Syncthing or any other file-sync tool.
+  folder can be synced with Syncthing or any other file-sync tool. A scoped,
+  app-private snapshot paints the last journal immediately while the folder
+  refreshes in the background; markdown reads use bounded batches.
 - **Configuration:** profile, questions, appearance, and the entry template
   live in app-private preferences on each device. Use Settings → Import /
   export to move configuration between devices with different filesystems.
