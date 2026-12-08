@@ -10,6 +10,7 @@ import 'package:timezone/data/latest.dart' as tzdata;
 
 import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
+import 'package:diurn/form.dart';
 import 'package:diurn/journal.dart';
 import 'package:diurn/local/local_store.dart';
 import 'package:diurn/obsidian.dart';
@@ -38,6 +39,40 @@ class _CachedJournalApi extends Api {
   @override
   Future<List<MediaFile>> mediaDays() async => [];
 
+}
+
+class _FormApi extends Api {
+  final dates = <String>{'2026-01-10'};
+  int entryDateReads = 0;
+  int writes = 0;
+  _FormApi() : super(LocalStore('content://notes'));
+
+  @override
+  Future<FormInfo> form() async =>
+      const FormInfo(date: '2026-01-10', questions: []);
+
+  @override
+  Future<List<String>> entryDates() async {
+    entryDateReads++;
+    return dates.toList();
+  }
+
+  @override
+  Future<(List<MediaFile>, String, bool)> mediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (<MediaFile>[], 'Device gallery', false);
+
+  @override
+  Future<String> createEntry(
+    String date,
+    Map<String, String> answers, {
+    bool overwrite = false,
+  }) async {
+    writes++;
+    return 'Saved';
+  }
 }
 
 class _WriteSaf extends Saf {
@@ -208,6 +243,35 @@ void main() {
     expect(config.albumIds, {'camera'});
   });
 
+  testWidgets('Today refresh clears deleted entries before saving',
+      (tester) async {
+    final api = _FormApi();
+    final refresh = ValueNotifier<int>(0);
+    final save = ValueNotifier<int>(0);
+    addTearDown(refresh.dispose);
+    addTearDown(save.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: FormScreen(
+          api: api,
+          refreshSignal: refresh,
+          saveTrigger: save,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(api.entryDateReads, 1);
+
+    api.dates.clear(); // deleted through Journal while Today stayed mounted
+    refresh.value++;
+    await tester.pumpAndSettle();
+    expect(api.entryDateReads, 2);
+    save.value++;
+    await tester.pumpAndSettle();
+    expect(api.writes, 1);
+    expect(find.text('Overwrite existing entry?'), findsNothing);
+  });
+
   test('local entry template renders date and question variables', () {
     final questions = [
       {
@@ -312,6 +376,26 @@ void main() {
     )!;
     expect(fallback.queryParameters['path'],
         '/storage/emulated/0/Notes/2026-12-05.md');
+  });
+
+  test('Obsidian wikilinks become encoded Markdown links', () {
+    final linked = obsidianMarkdownLinks(
+      'See [[Project Notes]] and [[Folder/Plan|the plan]].',
+      'content://com.android.externalstorage.documents/tree/'
+      'primary%3AObsidianVaults%2FGroundZero%2FDailies',
+    );
+    expect(
+      linked,
+      contains(
+        '[Project Notes](obsidian://open?vault=GroundZero&file=Project%20Notes)',
+      ),
+    );
+    expect(
+      linked,
+      contains(
+        '[the plan](obsidian://open?vault=GroundZero&file=Folder%2FPlan)',
+      ),
+    );
   });
 
   test('timezone options include numeric UTC offsets', () {

@@ -39,7 +39,8 @@ source, not a hosted Diurn backend.
   adjustable card size, editing, deletion, and media covers.
 - **Media:** selectable albums, day grouping, adjustable tile size, cached
   thumbnails, image lightbox, and video playback.
-- **Obsidian:** Today and entry views offer Open in Obsidian. Standard
+- **Obsidian:** Today and entry views offer Open in Obsidian, and entry
+  `[[note]]` / `[[note|alias]]` wikilinks are tappable. Standard
   `ObsidianVaults/<vault>/…` layouts generate vault-relative URIs; other
   shared-storage folders use Obsidian's absolute-path lookup.
 - **Settings:** friendly decoded folder labels, current-offset timezone

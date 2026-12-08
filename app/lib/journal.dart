@@ -868,8 +868,13 @@ class _EntryScreenState extends State<EntryScreen> {
               ),
             const SizedBox(height: 16),
             MarkdownBody(
-              data: body,
+              data: obsidianMarkdownLinks(body, widget.api.notesUri),
               selectable: true,
+              onTapLink: (_, href, _) {
+                if (href != null && href.startsWith('obsidian:')) {
+                  openObsidianUri(context, Uri.tryParse(href));
+                }
+              },
               styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)),
             ),
           ],

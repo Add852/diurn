@@ -103,6 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Bumped when profile settings may have changed (folders, etc.) so tabs
   /// refetch — TabBarView keeps tab state alive across navigations.
   final ValueNotifier<int> _refreshTick = ValueNotifier(0);
+  final ValueNotifier<int> _formRefreshTick = ValueNotifier(0);
 
   /// Bumped when the FAB asks the Settings tab to save itself.
   final ValueNotifier<int> _saveTrigger = ValueNotifier(0);
@@ -126,6 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _refreshTick.dispose();
+    _formRefreshTick.dispose();
     _saveTrigger.dispose();
     _writeTrigger.dispose();
     _settingsDirty.dispose();
@@ -178,13 +180,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (i == _index) return;
     final leavingSettings = _index == 3 && i != 3;
+    final enteringToday = i == 0;
     setState(() => _index = i);
-    if (leavingSettings) {
-      // Refresh only AFTER leaving Settings. Checking `_index == 3` after the
-      // setState made this condition impossible, so the expensive form
-      // rebuild used to happen on ENTERING Settings instead — the spike.
+    if (leavingSettings || enteringToday) {
+      // Today refreshes on entry so deleted notes immediately disappear from
+      // calendar markers and overwrite detection. Settings changes refresh
+      // the other tabs too.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _refreshTick.value++;
+        if (!mounted) return;
+        if (leavingSettings) _refreshTick.value++;
+        _formRefreshTick.value++;
       });
     }
   }
@@ -269,7 +274,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _pages = [
       FormScreen(
         api: api,
-        refreshSignal: _refreshTick,
+        refreshSignal: _formRefreshTick,
         saveTrigger: _writeTrigger,
         onOpenSettings: () => setState(() => _index = 3),
         onSaved: () => _refreshTick.value++,
@@ -288,7 +293,10 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         api: api,
         onChangeNotesFolder: _chooseNotesFolder,
-        onSaved: () => _refreshTick.value++,
+        onSaved: () {
+          _refreshTick.value++;
+          _formRefreshTick.value++;
+        },
         saveTrigger: _saveTrigger,
         refreshSignal: _refreshTick,
         onAppearanceChanged: (p) {
