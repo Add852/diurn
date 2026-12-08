@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
 
 import 'api.dart';
 import 'form.dart';
@@ -15,6 +16,7 @@ const _kPrefNotesDir = 'notes_dir_uri';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  tzdata.initializeTimeZones();
   // Default is 1000 entries / 100 MiB — a 400px thumb decodes to ~640KB, so
   // only ~160 tiles fit and scrolling back refetches them. Raised so a
   // scrolled-through library stays cached (the lightbox's full-res decodes
@@ -237,17 +239,15 @@ class _HomeScreenState extends State<HomeScreen> {
       await prefs.setString(_kPrefNotesDir, picked.uri);
       await _openLocal(picked.uri);
     } catch (e) {
-      if (mounted) setState(() => _storageError = '$e');
+      if (!mounted) return;
+      if (_api != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not change notes folder: $e')),
+        );
+      } else {
+        setState(() => _storageError = '$e');
+      }
     }
-  }
-
-  void _changeStorage() {
-    setState(() {
-      _api = null;
-      _pages = null;
-      _pagesApi = null;
-      _storageError = null;
-    });
   }
 
   /// Theme mode + accent from the profile — applied at the app level.
@@ -287,7 +287,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       SettingsScreen(
         api: api,
-        onChangeNotesFolder: _changeStorage,
+        onChangeNotesFolder: _chooseNotesFolder,
         onSaved: () => _refreshTick.value++,
         saveTrigger: _saveTrigger,
         refreshSignal: _refreshTick,

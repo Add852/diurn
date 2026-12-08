@@ -11,7 +11,7 @@ import 'api.dart';
 import 'format.dart';
 import 'widgets/timezone_field.dart';
 
-/// Settings: three tabs (General / Notes / Data). One form state covers
+/// Settings: three tabs (General / Notes / Profile). One form state covers
 /// all tabs; the shell's FAB triggers save via [saveTrigger].
 class SettingsScreen extends StatefulWidget {
   final Api api;
@@ -495,12 +495,12 @@ class _SettingsFormState extends State<_SettingsForm> {
                   tabs: const [
                     Tab(text: 'General'),
                     Tab(text: 'Notes'),
-                    Tab(text: 'Data'),
+                    Tab(text: 'Profile'),
                   ],
                 ),
                 Expanded(
                   // Only build the selected subtab. TabBarView eagerly
-                  // constructed General + Notes + Data on entering Settings,
+                  // constructed General + Notes + Profile on entering Settings,
                   // which was the remaining navigation-frame spike.
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 160),
@@ -509,7 +509,7 @@ class _SettingsFormState extends State<_SettingsForm> {
                       child: switch (_tab) {
                         0 => _generalTab(),
                         1 => _notesTab(),
-                        _ => _dataTab(),
+                        _ => _profileTab(),
                       },
                     ),
                   ),
@@ -632,6 +632,8 @@ class _SettingsFormState extends State<_SettingsForm> {
           title: const Text('Notes folder'),
           subtitle: Text(friendlyStorageLocation(widget.api.notesUri),
               style: const TextStyle(fontSize: 12)),
+          trailing: const Icon(Icons.edit_outlined),
+          onTap: () => widget.onChangeNotesFolder?.call(),
         ),
         ListTile(
           contentPadding: EdgeInsets.zero,
@@ -968,18 +970,11 @@ class _SettingsFormState extends State<_SettingsForm> {
     ),
   );
 
-  Widget _dataTab() {
+  Widget _profileTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _section('Storage'),
-        ListTile(
-          leading: const Icon(Icons.folder_outlined),
-          title: const Text('Change notes folder'),
-          subtitle: const Text('Choose another local folder for markdown notes'),
-          onTap: () => widget.onChangeNotesFolder?.call(),
-        ),
-        const SizedBox(height: 8),
+        _section('Profile'),
         OutlinedButton.icon(
           onPressed: _saving ? null : _restoreDefaults,
           icon: const Icon(Icons.restart_alt_outlined),

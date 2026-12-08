@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../api.dart';
 import '../format.dart';
@@ -305,9 +306,16 @@ class LocalStore implements LocalBackend {
     final data = await _readData();
     final profile = data['profile'] as Map<String, dynamic>;
     final offset = (profile['day_offset_hours'] as num?)?.toInt() ?? 0;
-    // Local-first uses the device clock/zone. ponytail: honor the profile's
-    // IANA zone with a timezone package if device and journal zones differ.
-    final day = DateTime.now().subtract(Duration(hours: offset));
+    final zone = profile['timezone'] as String? ?? 'UTC';
+    DateTime day;
+    try {
+      day = tz.TZDateTime.now(
+        tz.getLocation(zone == 'UTC' ? 'Etc/UTC' : zone),
+      );
+    } catch (_) {
+      day = tz.TZDateTime.now(tz.UTC);
+    }
+    day = day.subtract(Duration(hours: offset));
     final date = '${day.year.toString().padLeft(4, '0')}-'
         '${day.month.toString().padLeft(2, '0')}-'
         '${day.day.toString().padLeft(2, '0')}';

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:timezone/timezone.dart' as tz;
 
-/// Curated common IANA zones; any value is accepted (server falls back to
-/// UTC dates when a zone name is unknown).
 const kTimezones = [
   'UTC', 'Europe/Helsinki', 'Europe/Stockholm', 'Europe/Berlin',
   'Europe/Paris', 'Europe/London', 'Europe/Madrid', 'Europe/Rome',
@@ -16,8 +15,27 @@ const kTimezones = [
   'Africa/Cairo', 'Africa/Johannesburg', 'Africa/Lagos',
 ];
 
-/// Timezone autocomplete: type-to-filter over [kTimezones], free text allowed.
-/// Owns its focus node; the controller is passed in so callers can read it.
+String formatUtcOffset(Duration offset) {
+  final minutes = offset.inMinutes;
+  final absolute = minutes.abs();
+  final sign = minutes < 0 ? '-' : '+';
+  final hours = (absolute ~/ 60).toString().padLeft(2, '0');
+  final remainder = (absolute % 60).toString().padLeft(2, '0');
+  return 'UTC$sign$hours:$remainder';
+}
+
+String timezoneOptionLabel(String zone) {
+  try {
+    final now = tz.TZDateTime.now(
+      tz.getLocation(zone == 'UTC' ? 'Etc/UTC' : zone),
+    );
+    return '${formatUtcOffset(now.timeZoneOffset)} · $zone';
+  } catch (_) {
+    return zone;
+  }
+}
+
+/// IANA timezone dropdown with the current numeric UTC offset for each zone.
 class TimezoneField extends StatefulWidget {
   final TextEditingController controller;
   final String label;
@@ -32,55 +50,64 @@ class TimezoneField extends StatefulWidget {
 }
 
 class _TimezoneFieldState extends State<TimezoneField> {
-  final FocusNode _focus = FocusNode();
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(TimezoneField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_changed);
+      widget.controller.addListener(_changed);
+    }
+  }
 
   @override
   void dispose() {
-    _focus.dispose();
+    widget.controller.removeListener(_changed);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final current = widget.controller.text.isEmpty
+        ? 'UTC'
+        : widget.controller.text;
+    final zones = [
+      ...kTimezones,
+      if (!kTimezones.contains(current)) current,
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: RawAutocomplete<String>(
-        textEditingController: widget.controller,
-        focusNode: _focus,
-        optionsBuilder: (TextEditingValue v) => kTimezones.where(
-          (z) => z.toLowerCase().contains(v.text.toLowerCase()),
+      child: DropdownButtonFormField<String>(
+        key: ValueKey(current),
+        initialValue: current,
+        isExpanded: true,
+        decoration: InputDecoration(
+          border: const OutlineInputBorder(),
+          labelText: widget.label,
+          isDense: true,
         ),
-        fieldViewBuilder: (context, ctrl, focus, onSubmit) => TextFormField(
-          controller: ctrl,
-          focusNode: focus,
-          onFieldSubmitted: (_) => onSubmit(),
-          decoration: InputDecoration(
-            border: const OutlineInputBorder(),
-            labelText: widget.label,
-            isDense: true,
-          ),
-        ),
-        optionsViewBuilder: (context, onSelected, options) => Align(
-          alignment: Alignment.topLeft,
-          child: Material(
-            elevation: 4,
-            color: Theme.of(context).colorScheme.surfaceContainer,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240, maxWidth: 340),
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final z in options)
-                    ListTile(
-                      dense: true,
-                      title: Text(z, style: const TextStyle(fontSize: 13)),
-                      onTap: () => onSelected(z),
-                    ),
-                ],
+        items: [
+          for (final zone in zones)
+            DropdownMenuItem(
+              value: zone,
+              child: Text(
+                timezoneOptionLabel(zone),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-          ),
-        ),
+        ],
+        onChanged: (zone) {
+          if (zone != null) widget.controller.text = zone;
+        },
       ),
     );
   }

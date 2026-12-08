@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:saf/saf.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
 
 import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
@@ -13,6 +14,7 @@ import 'package:diurn/journal.dart';
 import 'package:diurn/local/local_store.dart';
 import 'package:diurn/obsidian.dart';
 import 'package:diurn/settings.dart';
+import 'package:diurn/widgets/timezone_field.dart';
 
 Entry _entry(String date, String note) => Entry(
       id: 1,
@@ -58,6 +60,7 @@ class _WriteSaf extends Saf {
 }
 
 void main() {
+  setUpAll(tzdata.initializeTimeZones);
   test('filterEntries: query matches body, date, and metadata values', () {
     final entries = [
       _entry('2026-01-10', '---\nrating: 5\n---\nA long walk in the park'),
@@ -300,6 +303,8 @@ void main() {
     expect(uri.queryParameters['vault'], 'GroundZero');
     expect(uri.queryParameters['file'],
         'F1 Everything/Dailies/2026-12-05');
+    expect(uri.toString(), contains('F1%20Everything%2FDailies'));
+    expect(uri.toString(), isNot(contains('+')));
 
     final fallback = obsidianEntryUri(
       'content://com.android.externalstorage.documents/tree/primary%3ANotes',
@@ -307,6 +312,14 @@ void main() {
     )!;
     expect(fallback.queryParameters['path'],
         '/storage/emulated/0/Notes/2026-12-05.md');
+  });
+
+  test('timezone options include numeric UTC offsets', () {
+    expect(formatUtcOffset(Duration.zero), 'UTC+00:00');
+    expect(formatUtcOffset(const Duration(hours: 5, minutes: 45)),
+        'UTC+05:45');
+    expect(formatUtcOffset(const Duration(minutes: -90)), 'UTC-01:30');
+    expect(timezoneOptionLabel('UTC'), 'UTC+00:00 · UTC');
   });
 
   test('media classification', () {

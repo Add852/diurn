@@ -42,8 +42,10 @@ source, not a hosted Diurn backend.
 - **Obsidian:** Today and entry views offer Open in Obsidian. Standard
   `ObsidianVaults/<vault>/…` layouts generate vault-relative URIs; other
   shared-storage folders use Obsidian's absolute-path lookup.
-- **Settings:** friendly decoded folder labels, questions, template editor,
-  appearance, import/export, defaults, and device-cache clearing.
+- **Settings:** friendly decoded folder labels, current-offset timezone
+  dropdown, questions, template editor, appearance, profile import/export,
+  defaults, and device-cache clearing. The notes folder changes directly from
+  General → Storage.
 
 ## Development
 
