@@ -51,15 +51,15 @@ class DeviceMediaStore {
       '${d.minute.toString().padLeft(2, '0')}';
 
   Future<List<AssetEntity>> _assets(LocalMediaConfig config) async {
-    final selected = config.scope == 'selected';
+    final all = config.albumIds == null;
     final paths = await PhotoManager.getAssetPathList(
-      hasAll: !selected,
-      onlyAll: !selected,
+      hasAll: all,
+      onlyAll: all,
       type: RequestType.common,
     );
     final assets = <String, AssetEntity>{};
     for (final album in paths) {
-      if (selected && !config.albumIds.contains(album.id)) continue;
+      if (!all && !config.albumIds!.contains(album.id)) continue;
       final count = await album.assetCountAsync;
       if (count == 0) continue;
       for (final asset in await album.getAssetListPaged(page: 0, size: count)) {
@@ -67,24 +67,6 @@ class DeviceMediaStore {
       }
     }
     return assets.values.toList();
-  }
-
-  Future<int> _count() async {
-    await _permission();
-    final config = await _readConfig();
-    final selected = config.scope == 'selected';
-    final paths = await PhotoManager.getAssetPathList(
-      hasAll: !selected,
-      onlyAll: !selected,
-      type: RequestType.common,
-    );
-    var count = 0;
-    for (final album in paths) {
-      if (!selected || config.albumIds.contains(album.id)) {
-        count += await album.assetCountAsync;
-      }
-    }
-    return count;
   }
 
   /// Albums available for the Settings → Local media picker.
@@ -108,8 +90,8 @@ class DeviceMediaStore {
 
   Future<List<MediaFile>> files({String? date, bool refresh = false}) async {
     final config = await _readConfig();
-    final ids = config.albumIds.toList()..sort();
-    final signature = '${config.scope}|${ids.join(',')}';
+    final ids = (config.albumIds?.toList() ?? <String>[])..sort();
+    final signature = config.albumIds == null ? 'all' : ids.join(',');
     final cached = _cache;
     if (!refresh &&
         cached != null &&
@@ -119,7 +101,7 @@ class DeviceMediaStore {
       return cached.where((f) => date == null || f.date == date).toList();
     }
     await _permission();
-    if (config.scope == 'selected' && config.albumIds.isEmpty) {
+    if (config.albumIds?.isEmpty == true) {
       _cache = <MediaFile>[];
       _cacheTime = DateTime.now();
       _cacheSignature = signature;
@@ -169,8 +151,6 @@ class DeviceMediaStore {
     }
     return byDay.values.toList();
   }
-
-  Future<(bool, int)> status() async => (false, await _count());
 
   void clear() {
     _cache = null;

@@ -7,6 +7,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'api.dart';
 import 'format.dart';
 import 'lightbox.dart';
+import 'obsidian.dart';
 import 'widgets/loading_image.dart';
 import 'widgets/sticky_header.dart';
 
@@ -83,8 +84,6 @@ class JournalScreen extends StatefulWidget {
 
 class _JournalScreenState extends State<JournalScreen> {
   late Future<(List<Entry>, Map<String, List<MediaFile>>, bool)> _future;
-  Timer? _pollTimer;
-  int _polls = 0;
   bool _refreshingNotes = false;
 
   // search/filter — client-side over the already-loaded entries
@@ -99,10 +98,6 @@ class _JournalScreenState extends State<JournalScreen> {
   /// frontmatter key/value counts from the last build — feeds the filter
   /// picker even while a filter is active
   Map<String, Map<String, int>> _lastKeyValues = {};
-
-  /// media row count from the last cheap status poll — a change means the
-  /// scan indexed new files and the list needs refetching
-  int _lastMediaCount = -1;
 
   /// Frontmatter parsing/filtering is cached across rebuilds; previously
   /// every frame-worthy rebuild re-parsed every note's markdown.
@@ -133,7 +128,7 @@ class _JournalScreenState extends State<JournalScreen> {
     // Paint the last successful SAF snapshot immediately, then reconcile it
     // with the notes folder. Only the first-ever launch needs a full spinner.
     var showedCached = false;
-    if (useCache && widget.api.isLocal) {
+    if (useCache) {
       final cached = await widget.api.cachedEntries();
       if (cached.isNotEmpty && mounted) {
         showedCached = true;
@@ -157,79 +152,24 @@ class _JournalScreenState extends State<JournalScreen> {
   void _reload() {
     if (!mounted) return;
     setState(() {
-      _future = _load();
+      _future = _load(useCache: true);
     });
-    _poll();
-  }
-
-  /// while the server scans, poll so card backgrounds arrive as they index
-  Future<void> _poll() async {
-    final bool scanning;
-    try {
-      scanning = (await _future).$3;
-    } catch (_) {
-      return; // cached entries remain usable when a fresh SAF read fails
-    }
-    if (!mounted) return;
-    _pollTimer?.cancel();
-    if (scanning && _polls < 600) {
-      _polls++;
-      // cheap status poll: refetching the full list (entries + media covers)
-      // every 3s re-downloaded megabytes while a scan ran
-      _pollTimer = Timer(const Duration(seconds: 3), _pollStatus);
-    } else if (!scanning) {
-      _polls = 0;
-    }
-  }
-
-  /// Cheap poll while the server scans: ask only for the row count and
-  /// refetch the media covers when new media actually landed. The entries
-  /// themselves don't change during a media scan, so they are NOT refetched.
-  Future<void> _pollStatus() async {
-    if (!mounted) return;
-    try {
-      final (scanning, count) = await widget.api.mediaStatus();
-      if (!mounted) return;
-      if (count != _lastMediaCount) {
-        _lastMediaCount = count;
-        await _reloadCovers();
-        return;
-      }
-      if (!scanning) {
-        _polls = 0;
-        return;
-      }
-      if (_polls < 600) {
-        _polls++;
-        _pollTimer = Timer(const Duration(seconds: 3), _pollStatus);
-      }
-    } catch (_) {
-      _pollTimer = Timer(const Duration(seconds: 3), _reload);
-    }
   }
 
   /// Refresh only the per-day media covers (card backgrounds) — keeps the
   /// existing entries in place.
   Future<void> _reloadCovers() async {
     try {
-      final results = await Future.wait([
-        widget.api.mediaDays(),
-        widget.api.mediaStatus(),
-      ]);
+      final covers = await widget.api.mediaDays();
       if (!mounted) return;
-      final covers = results[0] as List<MediaFile>;
-      final scanning = (results[1] as (bool, int)).$1;
       final byDate = <String, List<MediaFile>>{};
       for (final f in covers) {
         if (f.date != null) (byDate[f.date!] ??= []).add(f);
       }
       setState(() {
         final current = _last;
-        if (current != null) {
-          _last = (current.$1, byDate, scanning);
-        }
+        if (current != null) _last = (current.$1, byDate, false);
       });
-      _poll();
     } catch (e) {
       // Media is decorative on this tab — notes must remain usable.
       debugPrint('Diurn: could not load journal media covers: $e');
@@ -240,7 +180,6 @@ class _JournalScreenState extends State<JournalScreen> {
   void dispose() {
     widget.refreshSignal?.removeListener(_reload);
     widget.gridScale?.removeListener(_onScale);
-    _pollTimer?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -865,6 +804,12 @@ class _EntryScreenState extends State<EntryScreen> {
       appBar: AppBar(
         title: Text(longDate(widget.entry.date)),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.open_in_new),
+            tooltip: 'Open in Obsidian',
+            onPressed: () => openEntryInObsidian(
+                context, widget.api.notesUri, widget.entry.date),
+          ),
           IconButton(
             icon: Icon(_editing ? Icons.close : Icons.edit_outlined),
             tooltip: _editing ? 'Cancel edit' : 'Edit',

@@ -21,6 +21,24 @@ DateTime? _parseYmd(String s) {
   );
 }
 
+/// Human-readable label for an Android SAF tree URI.
+String friendlyStorageLocation(String uri) {
+  try {
+    final segments = Uri.parse(uri).pathSegments;
+    final treeIndex = segments.indexOf('tree');
+    if (treeIndex < 0 || treeIndex + 1 >= segments.length) return uri;
+    final tree = segments[treeIndex + 1];
+    final colon = tree.indexOf(':');
+    if (colon < 0) return tree;
+    final volume = tree.substring(0, colon);
+    final path = tree.substring(colon + 1);
+    final label = volume == 'primary' ? 'Internal storage' : 'SD card ($volume)';
+    return path.isEmpty ? label : '$label/$path';
+  } catch (_) {
+    return uri;
+  }
+}
+
 /// "2026-01" → "January 2026" (journal month group headers).
 String monthTitle(String yearMonth) {
   final m = RegExp(r'^(\d{4})-(\d{2})$').firstMatch(yearMonth);

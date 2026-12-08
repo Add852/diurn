@@ -8,17 +8,14 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'api.dart';
-import 'widgets/server_path_picker.dart';
+import 'format.dart';
 import 'widgets/timezone_field.dart';
 
-/// Settings: three tabs (General / Notes / Account). One form state covers
+/// Settings: three tabs (General / Notes / Data). One form state covers
 /// all tabs; the shell's FAB triggers save via [saveTrigger].
 class SettingsScreen extends StatefulWidget {
   final Api api;
-  final VoidCallback? onChangeServer;
-
-  /// Called with the new (username, password) after account update/reset.
-  final void Function(String? username, String? password)? onCredentialsChanged;
+  final VoidCallback? onChangeNotesFolder;
 
   /// Called with the saved profile after a settings save (theme + accent).
   final void Function(Map<String, dynamic> profile)? onAppearanceChanged;
@@ -33,8 +30,7 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.api,
-    this.onChangeServer,
-    this.onCredentialsChanged,
+    this.onChangeNotesFolder,
     this.onAppearanceChanged,
     this.dirtyNotifier,
     this.onSaved,
@@ -69,8 +65,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           api: widget.api,
           data: snap.data!,
           onSaved: widget.onSaved,
-          onChangeServer: widget.onChangeServer,
-          onCredentialsChanged: widget.onCredentialsChanged,
+          onChangeNotesFolder: widget.onChangeNotesFolder,
           onAppearanceChanged: widget.onAppearanceChanged,
           dirtyNotifier: widget.dirtyNotifier,
           saveTrigger: widget.saveTrigger,
@@ -85,8 +80,7 @@ class _SettingsForm extends StatefulWidget {
   final Api api;
   final Map<String, dynamic> data;
   final VoidCallback? onSaved;
-  final VoidCallback? onChangeServer;
-  final void Function(String? username, String? password)? onCredentialsChanged;
+  final VoidCallback? onChangeNotesFolder;
   final void Function(Map<String, dynamic> profile)? onAppearanceChanged;
   final ValueNotifier<bool>? dirtyNotifier;
   final ValueListenable<int>? saveTrigger;
@@ -95,8 +89,7 @@ class _SettingsForm extends StatefulWidget {
     required this.api,
     required this.data,
     this.onSaved,
-    this.onChangeServer,
-    this.onCredentialsChanged,
+    this.onChangeNotesFolder,
     this.onAppearanceChanged,
     this.dirtyNotifier,
     this.saveTrigger,
@@ -114,16 +107,13 @@ class _SettingsFormState extends State<_SettingsForm> {
   late final TextEditingController _templateCtrl = TextEditingController(
     text: widget.data['template_content'] as String? ?? '',
   )..addListener(() => _setDirty(true));
-  late final TextEditingController _usernameCtrl = TextEditingController(
-    text: (widget.data['user'] as Map?)?['username'] as String? ?? 'admin',
-  );
   bool _saving = false;
   String? _error;
   String? _savedFlash;
   int _tab = 0;
   Timer? _flashTimer;
 
-  /// suppresses dirty-marking while server values are loaded into fields
+  /// suppresses dirty-marking while persisted values are loaded into fields
   bool _applyingFresh = false;
 
   void _setDirty(bool v) {
@@ -173,7 +163,7 @@ class _SettingsFormState extends State<_SettingsForm> {
     widget.refreshSignal?.addListener(_discardDraft);
   }
 
-  /// Leaving the tab (or a save) reloads from the server — unsaved drafts
+  /// Leaving the tab (or a save) reloads persisted values — unsaved drafts
   /// don't survive navigation.
   Future<void> _discardDraft() async {
     final fresh = await widget.api.settings();
@@ -212,7 +202,6 @@ class _SettingsFormState extends State<_SettingsForm> {
       c.dispose();
     }
     _templateCtrl.dispose();
-    _usernameCtrl.dispose();
     _flashTimer?.cancel();
     widget.saveTrigger?.removeListener(_save);
     widget.refreshSignal?.removeListener(_discardDraft);
@@ -230,7 +219,6 @@ class _SettingsFormState extends State<_SettingsForm> {
       'name': _profile['name'],
       'daily_note_folder': _txt('daily_note_folder'),
       'template_note_path': _txt('template_note_path'),
-      'media_folder': _txt('media_folder'),
       'timezone': _txt('timezone'),
       'day_offset_hours': int.tryParse(_txt('day_offset_hours')) ?? 0,
       'theme_mode': _profile['theme_mode'] ?? 'system',
@@ -238,12 +226,9 @@ class _SettingsFormState extends State<_SettingsForm> {
       'grid_scale': (_profile['grid_scale'] as num?)?.toInt() ?? 100,
       'journal_grid_scale':
           (_profile['journal_grid_scale'] as num?)?.toInt() ?? 100,
-      if (widget.api.isLocal) ...{
-        'local_media_scope': _profile['local_media_scope'] ?? 'all',
-        'local_media_albums': List<String>.from(
-            _profile['local_media_albums'] as List? ?? const []),
-        'remote_media_enabled': _profile['remote_media_enabled'] != false,
-      },
+      if (_profile['local_media_albums'] != null)
+        'local_media_albums':
+            List<String>.from(_profile['local_media_albums'] as List),
     };
     try {
       await widget.api.saveSettings(
@@ -270,9 +255,8 @@ class _SettingsFormState extends State<_SettingsForm> {
       builder: (context) => AlertDialog(
         title: const Text('Clear media cache?'),
         content: const Text(
-            'Clears downloaded and generated thumbnails on this device and '
-            'on the active remote server. Journal notes and original media '
-            'are untouched.'),
+            'Clears generated thumbnails on this device. Journal notes and '
+            'original media are untouched.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -297,44 +281,14 @@ class _SettingsFormState extends State<_SettingsForm> {
     }
   }
 
-  Future<void> _saveAccount() async {
-    final username = _usernameCtrl.text;
-    final password = _txt('accountPassword');
-    if (username.isEmpty && password.isEmpty) {
-      _fail('Nothing to update — enter a username or new password');
-      return;
-    }
-    setState(() => _saving = true);
-    try {
-      await widget.api.updateAccount(
-        username.isEmpty ? null : username,
-        password.isEmpty ? null : password,
-      );
-      if (!mounted) return;
-      _flash('Account updated');
-      _fields['accountPassword']?.clear();
-      // the shell must send the new credentials from now on
-      widget.onCredentialsChanged?.call(
-        username.isEmpty ? null : username,
-        password.isEmpty ? null : password,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      _fail('$e');
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
   Future<void> _restoreDefaults() async {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Restore defaults?'),
         content: const Text(
-          'This resets every setting (folders, questions, template) and the '
-          'admin account to admin / root. Journal entries and files are '
-          'kept. This cannot be undone.',
+          'This resets questions, template, appearance, and media selections. '
+          'Journal entries and files are kept. This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -354,7 +308,6 @@ class _SettingsFormState extends State<_SettingsForm> {
     try {
       await widget.api.resetDefaults();
       if (!mounted) return;
-      widget.onCredentialsChanged?.call('admin', 'root');
       _flash('Defaults restored');
       await _discardDraft();
     } catch (e) {
@@ -439,7 +392,7 @@ class _SettingsFormState extends State<_SettingsForm> {
     final templatePath = profile['template_note_path'] as String? ?? '';
 
     // Staged import: path-independent fields always apply; folders and the
-    // template are best-effort because they may not exist on this server.
+    // template are best-effort because paths differ between devices.
     final applied = <String>[];
     final skipped = <String>[];
 
@@ -456,12 +409,8 @@ class _SettingsFormState extends State<_SettingsForm> {
         if (profile['grid_scale'] != null) 'grid_scale': profile['grid_scale'],
         if (profile['journal_grid_scale'] != null)
           'journal_grid_scale': profile['journal_grid_scale'],
-        if (widget.api.isLocal && profile['local_media_scope'] != null)
-          'local_media_scope': profile['local_media_scope'],
-        if (widget.api.isLocal && profile['local_media_albums'] != null)
+        if (profile['local_media_albums'] != null)
           'local_media_albums': profile['local_media_albums'],
-        if (widget.api.isLocal && profile['remote_media_enabled'] != null)
-          'remote_media_enabled': profile['remote_media_enabled'],
       };
       await widget.api.saveSettings(safe, questions);
       applied.addAll([
@@ -474,11 +423,7 @@ class _SettingsFormState extends State<_SettingsForm> {
           'accent_color',
           'grid_scale',
           'journal_grid_scale',
-          if (widget.api.isLocal) ...[
-            'local_media_scope',
-            'local_media_albums',
-            'remote_media_enabled',
-          ],
+          'local_media_albums',
         ])
           if (safe[k] != null) k,
       ]);
@@ -488,28 +433,12 @@ class _SettingsFormState extends State<_SettingsForm> {
       return;
     }
 
-    // 2. folders (daily note + media) — kept out of stage 1 so a missing
-    // folder can't block the fields above
-    if ((profile['daily_note_folder'] as String? ?? '').isNotEmpty ||
-        (profile['media_folder'] as String? ?? '').isNotEmpty) {
-      try {
-        await widget.api.saveSettings({
-          ...profile,
-          'template_note_path': '',
-        }, questions);
-        applied.add('folders');
-      } catch (e) {
-        skipped.add('folders — $e');
-      }
-    }
-
-    // 3. template path + content in one save (the server creates the file
-    // when the parent folder exists)
+    // 2. Template content; filesystem paths remain device-specific.
     if (templatePath.isNotEmpty ||
         (templateContent != null && templateContent.isNotEmpty)) {
       try {
         await widget.api.saveSettings(
-          {...profile, 'template_note_path': templatePath},
+          const {'template_note_path': 'app://template'},
           questions,
           templateContent: templateContent,
         );
@@ -523,21 +452,6 @@ class _SettingsFormState extends State<_SettingsForm> {
     _flash('Imported: ${applied.join(', ')}'
         '${skipped.isEmpty ? '' : '\nSkipped: ${skipped.join(' | ')}'}');
     await _discardDraft();
-  }
-
-  Future<void> _pickPath(String key, {required bool pickFile}) async {
-    final current = _txt(key);
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (_) => ServerPathPickerDialog(
-        api: widget.api,
-        pickFile: pickFile,
-        initial: current,
-      ),
-    );
-    if (picked == null) return;
-    setState(() => _fields[key]?.text = picked);
-    if (key == 'template_note_path') await _loadTemplate(picked);
   }
 
   Future<void> _loadTemplate(String path) async {
@@ -581,12 +495,12 @@ class _SettingsFormState extends State<_SettingsForm> {
                   tabs: const [
                     Tab(text: 'General'),
                     Tab(text: 'Notes'),
-                    Tab(text: 'Admin'),
+                    Tab(text: 'Data'),
                   ],
                 ),
                 Expanded(
                   // Only build the selected subtab. TabBarView eagerly
-                  // constructed General + Notes + Admin on entering Settings,
+                  // constructed General + Notes + Data on entering Settings,
                   // which was the remaining navigation-frame spike.
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 160),
@@ -595,7 +509,7 @@ class _SettingsFormState extends State<_SettingsForm> {
                       child: switch (_tab) {
                         0 => _generalTab(),
                         1 => _notesTab(),
-                        _ => _adminTab(),
+                        _ => _dataTab(),
                       },
                     ),
                   ),
@@ -609,91 +523,80 @@ class _SettingsFormState extends State<_SettingsForm> {
   }
 
   String _localMediaSummary() {
-    if ((_profile['local_media_scope'] ?? 'all') == 'all') {
-      return 'All device photos and videos';
+    final albums = _profile['local_media_albums'] as List?;
+    if (albums == null || _profile['local_media_scope'] == 'all') {
+      return 'All albums';
     }
-    final count = (_profile['local_media_albums'] as List?)?.length ?? 0;
+    final count = albums.length;
     return count == 0
         ? 'No albums selected'
         : '$count album${count == 1 ? '' : 's'} selected';
   }
 
-  /// Choose the whole gallery or specific MediaStore albums (Camera,
-  /// Downloads, Screenshots, etc.). The choice is saved with app-local config.
+  /// Select MediaStore albums. A fresh configuration checks every album;
+  /// synced folders indexed by Android appear in the same list.
   Future<void> _editLocalMedia() async {
-    var scope = _profile['local_media_scope'] as String? ?? 'all';
-    final selected = ((_profile['local_media_albums'] as List?) ?? const [])
-        .map((id) => '$id')
-        .toSet();
+    final configured = _profile['local_media_albums'] as List?;
+    final selected = (configured ?? const []).map((id) => '$id').toSet();
+    var needsInitialSelection =
+        configured == null || _profile['local_media_scope'] == 'all';
     final albumsFuture = widget.api.localAlbums();
     final saved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialog) => AlertDialog(
-          title: const Text('Local media'),
+          title: const Text('Local media albums'),
           content: SizedBox(
             width: 460,
             height: 520,
             child: Column(
               children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'all', label: Text('All media')),
-                    ButtonSegment(
-                        value: 'selected', label: Text('Selected albums')),
-                  ],
-                  selected: {scope},
-                  onSelectionChanged: (s) =>
-                      setDialog(() => scope = s.first),
+                const Text(
+                  'Only checked albums appear in Diurn. Synced folders indexed '
+                  'by Android are included here too.',
                 ),
                 const SizedBox(height: 12),
-                if (scope == 'selected')
-                  Expanded(
-                    child: FutureBuilder<List<MediaAlbum>>(
-                      future: albumsFuture,
-                      builder: (context, snap) {
-                        if (snap.hasError) {
-                          return Center(child: Text('${snap.error}'));
-                        }
-                        if (!snap.hasData) {
-                          return const Center(
-                              child: CircularProgressIndicator());
-                        }
-                        final albums = snap.data!;
-                        if (albums.isEmpty) {
-                          return const Center(child: Text('No albums found'));
-                        }
-                        return ListView(
-                          children: [
-                            for (final album in albums)
-                              CheckboxListTile(
-                                dense: true,
-                                title: Text(album.name),
-                                subtitle: Text('${album.count} items'),
-                                value: selected.contains(album.id),
-                                onChanged: (checked) {
-                                  setDialog(() {
-                                    if (checked == true) {
-                                      selected.add(album.id);
-                                    } else {
-                                      selected.remove(album.id);
-                                    }
-                                  });
-                                },
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-                  )
-                else
-                  const Expanded(
-                    child: Text(
-                      'Every photo and video visible to Android MediaStore is '
-                      'included, including Downloads and screenshots. Choose '
-                      'Selected albums to limit the gallery.',
-                    ),
+                Expanded(
+                  child: FutureBuilder<List<MediaAlbum>>(
+                    future: albumsFuture,
+                    builder: (context, snap) {
+                      if (snap.hasError) {
+                        return Center(child: Text('${snap.error}'));
+                      }
+                      if (!snap.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final albums = snap.data!;
+                      if (needsInitialSelection) {
+                        selected.addAll(albums.map((album) => album.id));
+                        needsInitialSelection = false;
+                      }
+                      if (albums.isEmpty) {
+                        return const Center(child: Text('No albums found'));
+                      }
+                      return ListView(
+                        children: [
+                          for (final album in albums)
+                            CheckboxListTile(
+                              dense: true,
+                              title: Text(album.name),
+                              subtitle: Text('${album.count} items'),
+                              value: selected.contains(album.id),
+                              onChanged: (checked) {
+                                setDialog(() {
+                                  if (checked == true) {
+                                    selected.add(album.id);
+                                  } else {
+                                    selected.remove(album.id);
+                                  }
+                                });
+                              },
+                            ),
+                        ],
+                      );
+                    },
                   ),
+                ),
               ],
             ),
           ),
@@ -712,7 +615,7 @@ class _SettingsFormState extends State<_SettingsForm> {
     );
     if (saved != true || !mounted) return;
     setState(() {
-      _profile['local_media_scope'] = scope;
+      _profile.remove('local_media_scope');
       _profile['local_media_albums'] = selected.toList()..sort();
       _setDirty(true);
     });
@@ -723,48 +626,20 @@ class _SettingsFormState extends State<_SettingsForm> {
       padding: const EdgeInsets.all(16),
       children: [
         _section('Storage'),
-        if (widget.api.isLocal) ...[
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.folder_outlined),
-            title: const Text('Notes folder'),
-            subtitle: Text(widget.api.notesUri,
-                style: const TextStyle(fontSize: 11)),
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Local media'),
-            subtitle: Text(_localMediaSummary()),
-            onTap: _editLocalMedia,
-          ),
-          if (widget.api.remoteMedia != null)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Remote media'),
-              subtitle: Text(widget.api.remoteMedia!.baseUrl,
-                  style: const TextStyle(fontSize: 11)),
-              value: _profile['remote_media_enabled'] != false,
-              onChanged: (v) {
-                setState(() {
-                  _profile['remote_media_enabled'] = v;
-                  _setDirty(true);
-                });
-              },
-            )
-          else
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.cloud_off_outlined),
-              title: const Text('Remote media'),
-              subtitle: const Text('Not configured'),
-              onTap: () => widget.onChangeServer?.call(),
-            ),
-        ]
-        else ...[
-          _pathField('Daily note folder', 'daily_note_folder', pickFile: false),
-          _pathField('Media library folder', 'media_folder', pickFile: false),
-        ],
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.folder_outlined),
+          title: const Text('Notes folder'),
+          subtitle: Text(friendlyStorageLocation(widget.api.notesUri),
+              style: const TextStyle(fontSize: 12)),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.photo_library_outlined),
+          title: const Text('Local media'),
+          subtitle: Text(_localMediaSummary()),
+          onTap: _editLocalMedia,
+        ),
         const SizedBox(height: 16),
         _section('General'),
         _tzField('Timezone', 'timezone'),
@@ -956,8 +831,6 @@ class _SettingsFormState extends State<_SettingsForm> {
         ),
         const SizedBox(height: 20),
         _section('Entry template'),
-        if (!widget.api.isLocal)
-          _pathField('Template note (.md)', 'template_note_path', pickFile: true),
         if (_txt('template_note_path').isNotEmpty) ...[
           Row(
             children: [
@@ -1095,56 +968,18 @@ class _SettingsFormState extends State<_SettingsForm> {
     ),
   );
 
-  Widget _adminTab() {
+  Widget _dataTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        if (widget.api.isLocal) ...[
-          _section('Local storage'),
-          ListTile(
-            leading: const Icon(Icons.folder_outlined),
-            title: const Text('Change storage'),
-            subtitle: const Text('Choose another notes folder or connect remotely'),
-            onTap: () => widget.onChangeServer?.call(),
-          ),
-          const SizedBox(height: 8),
-          if (widget.api.remoteMedia != null)
-            ListTile(
-              leading: const Icon(Icons.cloud_outlined),
-              title: const Text('Remote media configured'),
-              subtitle: Text(widget.api.remoteMedia!.baseUrl,
-                  style: const TextStyle(fontSize: 12)),
-            ),
-          OutlinedButton.icon(
-            onPressed: _saving ? null : _restoreDefaults,
-            icon: const Icon(Icons.restart_alt_outlined),
-            label: const Text('Restore defaults'),
-          ),
-        ] else ...[
-        _section('Admin account'),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: TextFormField(
-            controller: _usernameCtrl,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              labelText: 'Username',
-              isDense: true,
-            ),
-          ),
-        ),
-        _textField(
-          'New password (min 4, empty = keep)',
-          'accountPassword',
-          obscure: true,
+        _section('Storage'),
+        ListTile(
+          leading: const Icon(Icons.folder_outlined),
+          title: const Text('Change notes folder'),
+          subtitle: const Text('Choose another local folder for markdown notes'),
+          onTap: () => widget.onChangeNotesFolder?.call(),
         ),
         const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _saving ? null : _saveAccount,
-          icon: const Icon(Icons.key_outlined),
-          label: const Text('Update account'),
-        ),
-        const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: _saving ? null : _restoreDefaults,
           icon: const Icon(Icons.restart_alt_outlined),
@@ -1156,16 +991,6 @@ class _SettingsFormState extends State<_SettingsForm> {
           icon: const Icon(Icons.image_not_supported_outlined),
           label: const Text('Clear media cache'),
         ),
-        const SizedBox(height: 20),
-        _section('Server'),
-        ListTile(
-          leading: const Icon(Icons.dns_outlined),
-          title: const Text('Change server'),
-          subtitle: Text(widget.api.baseUrl,
-              style: const TextStyle(fontSize: 12)),
-          onTap: () => widget.onChangeServer?.call(),
-        ),
-        ],
         const SizedBox(height: 20),
         _section('Import / export'),
         ListTile(
@@ -1219,34 +1044,6 @@ class _SettingsFormState extends State<_SettingsForm> {
           labelText: label,
           isDense: true,
         ),
-      ),
-    );
-  }
-
-  Widget _pathField(String label, String key, {required bool pickFile}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: TextFormField(
-              controller: _ctrl(key),
-              decoration: InputDecoration(
-                border: const OutlineInputBorder(),
-                labelText: label,
-                isDense: true,
-              ),
-            ),
-          ),
-          IconButton(
-            icon: Icon(
-              pickFile ? Icons.description_outlined : Icons.folder_open,
-            ),
-            tooltip: pickFile ? 'Browse server files' : 'Browse server folders',
-            onPressed: () => _pickPath(key, pickFile: pickFile),
-          ),
-        ],
       ),
     );
   }

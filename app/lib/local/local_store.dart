@@ -18,6 +18,7 @@ class LocalStore implements LocalBackend {
   final String notesUri;
   final Saf _saf;
   final Directory? cacheDirectory;
+  List<Entry>? _entrySnapshot;
 
   LocalStore(this.notesUri, {Saf? saf, this.cacheDirectory})
       : _saf = saf ?? Saf();
@@ -53,8 +54,6 @@ class LocalStore implements LocalBackend {
         'name': 'Local',
         'daily_note_folder': notesUri,
         'template_note_path': 'app://template',
-        'media_enabled': 0,
-        'media_folder': '',
         'timezone': 'UTC',
         'day_offset_hours': 0,
         'theme_mode': 'system',
@@ -100,7 +99,6 @@ class LocalStore implements LocalBackend {
   Future<Map<String, dynamic>> settings() async {
     final data = await _readData();
     return {
-      'user': {'username': 'local'},
       'profile': jsonDecode(jsonEncode(data['profile'])),
       'questions': jsonDecode(jsonEncode(data['questions'])),
       'template_content': await templateContent(),
@@ -140,26 +138,17 @@ class LocalStore implements LocalBackend {
   }
 
   @override
-  Future<int> dayOffsetHours() async {
-    final data = await _readData();
-    return ((data['profile'] as Map<String, dynamic>)['day_offset_hours']
-                as num?)
-            ?.toInt() ??
-        0;
-  }
-
-  @override
   Future<LocalMediaConfig> mediaConfig() async {
     final data = await _readData();
     final profile = data['profile'] as Map<String, dynamic>;
+    final rawAlbums = profile['local_media_albums'] as List?;
+    final legacyAll = profile['local_media_scope'] == 'all';
     return LocalMediaConfig(
       dayOffsetHours:
           (profile['day_offset_hours'] as num?)?.toInt() ?? 0,
-      scope: profile['local_media_scope'] as String? ?? 'all',
-      albumIds: ((profile['local_media_albums'] as List?) ?? const [])
-          .map((id) => '$id')
-          .toSet(),
-      remoteEnabled: profile['remote_media_enabled'] != false,
+      albumIds: rawAlbums == null || legacyAll
+          ? null
+          : rawAlbums.map((id) => '$id').toSet(),
     );
   }
 
@@ -202,15 +191,19 @@ class LocalStore implements LocalBackend {
 
   @override
   Future<List<Entry>> cachedEntries() async {
+    final memory = _entrySnapshot;
+    if (memory != null) return memory;
     try {
       final file = await _entryCacheFile();
       final payload = jsonDecode(await file.readAsString())
           as Map<String, dynamic>;
       if (payload['notesUri'] != notesUri) return const [];
-      return (payload['entries'] as List)
+      final entries = (payload['entries'] as List)
           .cast<Map<String, dynamic>>()
           .map(Entry.fromJson)
           .toList();
+      _entrySnapshot = entries;
+      return entries;
     } catch (_) {
       return const [];
     }
@@ -275,9 +268,26 @@ class LocalStore implements LocalBackend {
     }
     out.sort((a, b) => b.date.compareTo(a.date));
     if (year == null && month == null && date == null) {
+      _entrySnapshot = out;
       unawaited(_cacheEntries(out));
     }
     return out;
+  }
+
+  Future<void> _recordEntryChange(String date, String? markdown) async {
+    final current = await cachedEntries();
+    final entries = current.where((entry) => entry.date != date).toList();
+    if (markdown != null) {
+      entries.add(Entry(
+        id: entries.length + 1,
+        date: date,
+        markdown: markdown,
+        fsOnly: false,
+      ));
+    }
+    entries.sort((a, b) => b.date.compareTo(a.date));
+    _entrySnapshot = entries;
+    await _cacheEntries(entries);
   }
 
   @override
@@ -334,6 +344,7 @@ class LocalStore implements LocalBackend {
       utf8.encode(rendered),
       overwrite: true,
     );
+    await _recordEntryChange(date, rendered);
     return rendered;
   }
 
@@ -346,6 +357,7 @@ class LocalStore implements LocalBackend {
       utf8.encode(markdown),
       overwrite: true,
     );
+    await _recordEntryChange(date, markdown);
   }
 
   @override
@@ -353,5 +365,6 @@ class LocalStore implements LocalBackend {
     final doc = await _saf.child(notesUri, ['$date.md']);
     if (doc == null) throw ApiException('Entry not found');
     await _saf.delete(doc.uri);
+    await _recordEntryChange(date, null);
   }
 }

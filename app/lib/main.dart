@@ -5,16 +5,12 @@ import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
-import 'connect_form.dart';
 import 'form.dart';
 import 'journal.dart';
 import 'local/local_store.dart';
 import 'media_screen.dart';
 import 'settings.dart';
 
-const _kPrefUrl = 'server_url';
-const _kPrefUser = 'server_user';
-const _kPrefPass = 'server_pass';
 const _kPrefNotesDir = 'notes_dir_uri';
 
 void main() {
@@ -29,8 +25,8 @@ void main() {
   runApp(const DiurnApp());
 }
 
-/// Appearance (theme mode + accent) lives in the server profile and is
-/// applied on connect and after each settings save.
+/// Appearance lives in app-local configuration and is applied at startup and
+/// after each settings save.
 class DiurnApp extends StatefulWidget {
   const DiurnApp({super.key});
 
@@ -42,7 +38,7 @@ class _DiurnAppState extends State<DiurnApp> {
   ThemeMode _themeMode = ThemeMode.system;
   Color _accent = const Color(0xff22c55e); // green default
 
-  /// profile = the "profile" object from GET/PUT /api/settings.
+  /// profile = the app-local settings profile.
   void applyAppearance(Map<String, dynamic>? profile) {
     if (profile == null) return;
     setState(() {
@@ -85,8 +81,7 @@ class _DiurnAppState extends State<DiurnApp> {
   }
 }
 
-/// Bootstraps: load saved server URL -> /api/config -> tabs.
-/// No saved URL, unreachable server, or gear tap -> connect form.
+/// Bootstraps the persisted SAF notes folder, then creates the four tabs.
 class HomeScreen extends StatefulWidget {
   /// Applies the profile's theme mode + accent (called after connect and
   /// whenever settings are saved).
@@ -100,13 +95,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 1; // Journal is the landing page
   Api? _api;
-  String _savedUrl = kDefaultUrl;
-  String? _savedUser;
-  String? _savedPass;
-  String? _authMode; // 'setup' | 'password' | null
-  String? _hintUser; // username hint from /api/auth/status
   bool _booting = true;
-  bool _remoteLogin = false;
   String? _storageError;
 
   /// Bumped when profile settings may have changed (folders, etc.) so tabs
@@ -207,42 +196,28 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _boot() async {
     setState(() => _booting = true);
     final prefs = await SharedPreferences.getInstance();
-    _savedUrl = prefs.getString(_kPrefUrl) ?? kDefaultUrl;
-    _savedUser = prefs.getString(_kPrefUser);
-    _savedPass = prefs.getString(_kPrefPass);
+    // Remove credentials used by the deprecated Diurn-server integration.
+    for (final key in ['server_url', 'server_user', 'server_pass']) {
+      await prefs.remove(key);
+    }
     final notesUri = prefs.getString(_kPrefNotesDir);
     if (notesUri != null) {
       await _openLocal(notesUri);
       return;
     }
-    if (!mounted) return;
-    setState(() => _booting = false);
-    // Existing remote installs keep working; fresh installs choose local
-    // storage first instead of being forced through server setup.
-    if (prefs.containsKey(_kPrefUrl)) {
-      setState(() => _remoteLogin = true);
-      await _connect(_savedUrl, _savedUser, _savedPass);
-    }
+    if (mounted) setState(() => _booting = false);
   }
 
   Future<void> _openLocal(String uri) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final api = Api(
-        '',
-        local: LocalStore(uri),
-        remoteMedia: prefs.containsKey(_kPrefUrl)
-            ? Api(_savedUrl, username: _savedUser, password: _savedPass)
-            : null,
-      );
-      // Validates the persisted grant and initializes app-local defaults.
+      final api = Api(LocalStore(uri));
+      // Initializes app-local defaults before any tab reads them.
       await api.settings();
       if (!mounted) return;
       setState(() {
         _api = api;
         _booting = false;
         _storageError = null;
-        _remoteLogin = false;
       });
       _loadAppearance();
     } catch (e) {
@@ -271,72 +246,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _api = null;
       _pages = null;
       _pagesApi = null;
-      _remoteLogin = false;
       _storageError = null;
     });
-  }
-
-  Future<void> _connect(String base, String? user, String? pass) async {
-    try {
-      // config doubles as the auth check (401 -> credential fallback below)
-      await Api(base, username: user, password: pass).config();
-      if (!mounted) return;
-      // Fresh install: config is open pre-setup, but there is no profile yet —
-      // route to the setup screen instead of the (broken) tabs.
-      final st = await Api(base).authStatus();
-      if (!mounted) return;
-      if (st['needs_setup'] == true) {
-        setState(() {
-          _authMode = 'setup';
-          _hintUser = null;
-        });
-        return;
-      }
-      setState(() {
-        _api = Api(base, username: user, password: pass);
-        _authMode = null;
-      });
-      _loadAppearance();
-    } catch (e) {
-      // 401 -> ask the server which credentials it wants (and whose name to show)
-      if ('$e'.contains('Unauthorized') || '$e'.contains('401')) {
-        try {
-          final st = await Api(base).authStatus();
-          if (!mounted) return;
-          setState(() {
-            _authMode = st['mode'] as String? ?? 'password';
-            _hintUser = st['username'] as String?;
-          });
-        } catch (_) {}
-      }
-    }
-  }
-
-  Future<void> _onConnected(
-      String base, String? user, String? pass, List<String> roots) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kPrefUrl, base);
-    if (user == null || pass == null) {
-      await prefs.remove(_kPrefUser);
-      await prefs.remove(_kPrefPass);
-    } else {
-      await prefs.setString(_kPrefUser, user);
-      await prefs.setString(_kPrefPass, pass);
-    }
-    if (!mounted) return;
-    final notesUri = prefs.getString(_kPrefNotesDir);
-    final remote = Api(base, username: user, password: pass);
-    setState(() {
-      _savedUrl = base;
-      _savedUser = user;
-      _savedPass = pass;
-      // With a local notes folder, the remote server supplements media only;
-      // notes and configuration remain local. Otherwise keep remote-only mode.
-      _api = notesUri == null
-          ? remote
-          : Api('', local: LocalStore(notesUri), remoteMedia: remote);
-    });
-    _loadAppearance();
   }
 
   /// Theme mode + accent from the profile — applied at the app level.
@@ -352,21 +263,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Called by Settings after account update/reset.
-  Future<void> _setCredentials(String? user, String? pass) async {
-    final prefs = await SharedPreferences.getInstance();
-    final newUser = user ?? _savedUser;
-    final newPass = pass ?? _savedPass;
-    if (newUser != null) await prefs.setString(_kPrefUser, newUser);
-    if (newPass != null) await prefs.setString(_kPrefPass, newPass);
-    if (!mounted) return;
-    setState(() {
-      _savedUser = newUser;
-      _savedPass = newPass;
-      _api = Api(_savedUrl, username: newUser, password: newPass);
-    });
-  }
-
   List<Widget> _pagesFor(Api api) {
     if (_pagesApi == api && _pages != null) return _pages!;
     _pagesApi = api;
@@ -376,6 +272,7 @@ class _HomeScreenState extends State<HomeScreen> {
         refreshSignal: _refreshTick,
         saveTrigger: _writeTrigger,
         onOpenSettings: () => setState(() => _index = 3),
+        onSaved: () => _refreshTick.value++,
       ),
       JournalScreen(
         api: api,
@@ -390,11 +287,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       SettingsScreen(
         api: api,
-        onChangeServer: _changeStorage,
+        onChangeNotesFolder: _changeStorage,
         onSaved: () => _refreshTick.value++,
         saveTrigger: _saveTrigger,
         refreshSignal: _refreshTick,
-        onCredentialsChanged: _setCredentials,
         onAppearanceChanged: (p) {
           widget.onAppearance?.call(p);
           _applyGridScale(p);
@@ -414,54 +310,39 @@ class _HomeScreenState extends State<HomeScreen> {
     if (api == null) {
       return Scaffold(
         body: SafeArea(
-          child: _remoteLogin
-              ? ConnectForm(
-                  initial: _savedUrl,
-                  initialUser: _hintUser ?? _savedUser,
-                  initialPass: _savedPass,
-                  mode: _authMode,
-                  onConnected: _onConnected,
-                )
-              : Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.book_outlined, size: 56),
-                        const SizedBox(height: 16),
-                        Text('Diurn',
-                            style: Theme.of(context).textTheme.headlineMedium),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Your journal, local by default. Choose a folder for '
-                          'notes. Settings stay on this device and can be '
-                          'imported or exported whenever you need them.',
-                          textAlign: TextAlign.center,
-                        ),
-                        if (_storageError != null) ...[
-                          const SizedBox(height: 12),
-                          Text(_storageError!,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: Colors.redAccent)),
-                        ],
-                        const SizedBox(height: 24),
-                        FilledButton.icon(
-                          onPressed: _chooseNotesFolder,
-                          icon: const Icon(Icons.folder_open),
-                          label: const Text('Choose notes folder'),
-                        ),
-                        const SizedBox(height: 8),
-                        TextButton.icon(
-                          onPressed: () =>
-                              setState(() => _remoteLogin = true),
-                          icon: const Icon(Icons.dns_outlined),
-                          label: const Text('Connect to a remote server'),
-                        ),
-                      ],
-                    ),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.book_outlined, size: 56),
+                  const SizedBox(height: 16),
+                  Text('Diurn',
+                      style: Theme.of(context).textTheme.headlineMedium),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Your journal stays on this device. Choose a folder for '
+                    'notes. Settings can be imported or exported whenever '
+                    'you need them.',
+                    textAlign: TextAlign.center,
                   ),
-                ),
+                  if (_storageError != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_storageError!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.redAccent)),
+                  ],
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: _chooseNotesFolder,
+                    icon: const Icon(Icons.folder_open),
+                    label: const Text('Choose notes folder'),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       );
     }

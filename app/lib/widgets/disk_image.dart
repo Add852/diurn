@@ -6,7 +6,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:crypto/crypto.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -150,10 +149,6 @@ class MediaBytesCache {
   }
 }
 
-/// Shared HTTP client for media bytes — one keep-alive connection instead of
-/// a new TCP + TLS handshake per image.
-final http.Client _client = http.Client();
-
 /// ImageProvider that serves bytes through [MediaBytesCache].
 /// Drop-in for Image.network's provider; cacheWidth etc. still apply via
 /// the Image widget's ResizeImage wrapping.
@@ -182,6 +177,9 @@ class MediaImageProvider extends ImageProvider<MediaImageProvider> {
     ImageDecoderCallback decode,
   ) async {
     Uint8List? bytes = await MediaBytesCache.instance.read(key.url);
+    if (bytes == null && !key.url.startsWith('mediastore:')) {
+      throw StateError('Unsupported local media URI: ${key.url}');
+    }
     if (bytes == null && key.url.startsWith('mediastore:')) {
       final id = key.url.substring('mediastore:'.length).split('?').first;
       final asset = await AssetEntity.fromId(id);
@@ -197,18 +195,8 @@ class MediaImageProvider extends ImageProvider<MediaImageProvider> {
       // Cache generated thumbnails; originals already live on this device,
       // so duplicating them in the cache would only waste storage.
       if (thumb) unawaited(MediaBytesCache.instance.write(key.url, bytes));
-    } else if (bytes == null) {
-      // one shared client for every image: http.get() opens (and closes) a
-      // fresh connection per call, so a screen full of tiles paid a TCP +
-      // TLS handshake each. keep-alive reuses one.
-      final res = await _client.get(Uri.parse(key.url));
-      if (res.statusCode != 200) {
-        throw StateError('HTTP ${res.statusCode} for ${key.url}');
-      }
-      bytes = res.bodyBytes;
-      unawaited(MediaBytesCache.instance.write(key.url, bytes));
     }
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes!);
     return decode(buffer);
   }
 

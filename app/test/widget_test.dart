@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:saf/saf.dart';
 
 import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/journal.dart';
 import 'package:diurn/local/local_store.dart';
+import 'package:diurn/obsidian.dart';
 import 'package:diurn/settings.dart';
 
 Entry _entry(String date, String note) => Entry(
@@ -20,7 +23,7 @@ Entry _entry(String date, String note) => Entry(
 
 class _CachedJournalApi extends Api {
   final freshEntries = Completer<List<Entry>>();
-  _CachedJournalApi() : super('', local: LocalStore('content://notes'));
+  _CachedJournalApi() : super(LocalStore('content://notes'));
 
   @override
   Future<List<Entry>> cachedEntries() async =>
@@ -33,8 +36,25 @@ class _CachedJournalApi extends Api {
   @override
   Future<List<MediaFile>> mediaDays() async => [];
 
+}
+
+class _WriteSaf extends Saf {
   @override
-  Future<(bool, int)> mediaStatus() async => (false, 0);
+  Future<SafDocumentFile> writeFileBytes(
+    String dirUri,
+    String name,
+    String mime,
+    Uint8List data, {
+    bool overwrite = false,
+    bool append = false,
+  }) async =>
+      SafDocumentFile(
+        uri: '$dirUri/$name',
+        name: name,
+        isDir: false,
+        length: data.length,
+        lastModified: 0,
+      );
 }
 
 void main() {
@@ -72,41 +92,6 @@ void main() {
     expect(filterEntries(entries, filters: {'mood': 'good'}).length, 0);
   });
 
-  test('media merge deduplicates by capture identity and prefers local', () {
-    MediaFile media(String path, String name, String? date, String? taken) =>
-        MediaFile(
-          name: name,
-          path: path,
-          date: date,
-          takenAt: taken,
-          type: 'image',
-          hasThumb: true,
-        );
-    final local = [
-      media('mediastore:1', 'IMG_0001.HEIC', '2026-01-10',
-          '2026-01-10 03:41'),
-      media('mediastore:2', 'local.jpg', '2026-01-09', '2026-01-09 10:00'),
-    ];
-    final remote = [
-      media('/remote/a', 'img_0001.heic', '2026-01-09',
-          '2026-01-10 03:41'),
-      media('/remote/b', 'remote.jpg', '2026-01-10', '2026-01-10 12:00'),
-    ];
-    final merged = mergeLocalFirst(local, remote);
-    expect(merged.length, 3);
-    expect(
-      merged.where((f) => f.name.toLowerCase() == 'img_0001.heic').single.path,
-      'mediastore:1',
-    );
-    expect(merged.any((f) => f.path == '/remote/b'), isTrue);
-    // No timestamp: do not guess duplicates from filename alone.
-    final undated = mergeLocalFirst(
-      [media('mediastore:3', 'same.jpg', null, null)],
-      [media('/remote/same', 'same.jpg', null, null)],
-    );
-    expect(undated.length, 2);
-  });
-
   test('local journal cache is scoped to the notes folder', () async {
     final temp = await Directory.systemTemp.createTemp('diurn-journal-cache');
     addTearDown(() => temp.delete(recursive: true));
@@ -121,6 +106,36 @@ void main() {
     expect(cached.single.markdown, 'Cached note');
     final other = LocalStore('content://other', cacheDirectory: temp);
     expect(await other.cachedEntries(), isEmpty);
+  });
+
+  test('local writes update the journal snapshot immediately', () async {
+    final temp = await Directory.systemTemp.createTemp('diurn-write-cache');
+    addTearDown(() => temp.delete(recursive: true));
+    await File('${temp.path}/journal_entries.json').writeAsString(
+      '{"notesUri":"content://notes","entries":['
+      '{"id":1,"date":"2026-01-10",'
+      '"rendered_markdown":"Old","_fs_only":false},'
+      '{"id":2,"date":"2026-01-09",'
+      '"rendered_markdown":"Keep","_fs_only":false}]}',
+    );
+    final store = LocalStore(
+      'content://notes',
+      saf: _WriteSaf(),
+      cacheDirectory: temp,
+    );
+    await store.updateEntry('2026-01-10', 'Updated');
+    final current = await store.cachedEntries();
+    expect(current.firstWhere((e) => e.date == '2026-01-10').markdown,
+        'Updated');
+    expect(current.any((e) => e.markdown == 'Keep'), isTrue);
+
+    final reopened = LocalStore('content://notes', cacheDirectory: temp);
+    expect(
+      (await reopened.cachedEntries())
+          .firstWhere((e) => e.date == '2026-01-10')
+          .markdown,
+      'Updated',
+    );
   });
 
   testWidgets('journal paints cached notes while fresh entries load',
@@ -142,26 +157,20 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
-  test('local media config persists album scope and remote toggle', () async {
+  test('local media config persists selected albums', () async {
     SharedPreferences.setMockInitialValues({});
     final store = LocalStore('content://notes');
     var config = await store.mediaConfig();
-    expect(config.scope, 'all');
-    expect(config.albumIds, isEmpty);
-    expect(config.remoteEnabled, isTrue);
+    expect(config.albumIds, isNull);
 
     final settings = await store.settings();
     await store.saveSettings({
       ...settings['profile'] as Map<String, dynamic>,
-      'local_media_scope': 'selected',
       'local_media_albums': ['camera', 'screenshots'],
-      'remote_media_enabled': false,
       'day_offset_hours': 3,
     }, []);
     config = await store.mediaConfig();
-    expect(config.scope, 'selected');
     expect(config.albumIds, {'camera', 'screenshots'});
-    expect(config.remoteEnabled, isFalse);
     expect(config.dayOffsetHours, 3);
   });
 
@@ -173,14 +182,13 @@ void main() {
       ...initial['profile'] as Map<String, dynamic>,
       'local_media_scope': 'selected',
       'local_media_albums': ['camera'],
-      'remote_media_enabled': false,
     }, []);
     final saveTrigger = ValueNotifier<int>(0);
     addTearDown(saveTrigger.dispose);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SettingsScreen(
-          api: Api('', local: store),
+          api: Api(store),
           saveTrigger: saveTrigger,
         ),
       ),
@@ -194,9 +202,7 @@ void main() {
     saveTrigger.value++;
     await tester.pumpAndSettle();
     final config = await store.mediaConfig();
-    expect(config.scope, 'selected');
     expect(config.albumIds, {'camera'});
-    expect(config.remoteEnabled, isFalse);
   });
 
   test('local entry template renders date and question variables', () {
@@ -267,15 +273,40 @@ void main() {
     expect(whenLabel(null, null), '');
   });
 
-  test('FsEntry.fromJson parses camelCase payload', () {
-    final e = FsEntry.fromJson({
-      'name': 'a.jpg',
-      'path': '/srv/media/a.jpg',
-      'isDir': false,
-    });
-    expect(e.name, 'a.jpg');
-    expect(e.path, '/srv/media/a.jpg');
-    expect(e.isDir, isFalse);
+  test('friendly storage labels decode SAF paths', () {
+    expect(
+      friendlyStorageLocation(
+        'content://com.android.externalstorage.documents/tree/'
+        'primary%3AObsidianVaults%2FGroundZero%2FDailies',
+      ),
+      'Internal storage/ObsidianVaults/GroundZero/Dailies',
+    );
+    expect(
+      friendlyStorageLocation(
+        'content://com.android.externalstorage.documents/tree/ABCD-1234%3ANotes',
+      ),
+      'SD card (ABCD-1234)/Notes',
+    );
+  });
+
+  test('Obsidian links use vault-relative files when detectable', () {
+    final uri = obsidianEntryUri(
+      'content://com.android.externalstorage.documents/tree/'
+      'primary%3AObsidianVaults%2FGroundZero%2FF1%20Everything%2FDailies',
+      '2026-12-05',
+    )!;
+    expect(uri.scheme, 'obsidian');
+    expect(uri.host, 'open');
+    expect(uri.queryParameters['vault'], 'GroundZero');
+    expect(uri.queryParameters['file'],
+        'F1 Everything/Dailies/2026-12-05');
+
+    final fallback = obsidianEntryUri(
+      'content://com.android.externalstorage.documents/tree/primary%3ANotes',
+      '2026-12-05',
+    )!;
+    expect(fallback.queryParameters['path'],
+        '/storage/emulated/0/Notes/2026-12-05.md');
   });
 
   test('media classification', () {
@@ -283,13 +314,6 @@ void main() {
     expect(isImage('/x/pic.PNG'), isTrue);
     expect(isMedia('/x/notes.txt'), isFalse);
     expect(isMedia('/x/noext'), isFalse);
-  });
-
-  test('mediaUrl encodes the path as a query param', () {
-    final api = Api('http://192.168.1.147:12321');
-    final url = api.mediaUrl('/srv/my media/a&b.jpg');
-    expect(url.startsWith('http://192.168.1.147:12321/api/media/file?path='), isTrue);
-    expect(Uri.parse(url).queryParameters['path'], '/srv/my media/a&b.jpg');
   });
 
   test('frontmatter split (port of frontmatter.ts)', () {
@@ -303,7 +327,7 @@ void main() {
     expect(plain, 'no frontmatter here');
   });
 
-  test('Entry and MediaFile parse server JSON', () {
+  test('Entry parses cached JSON', () {
     final e = Entry.fromJson({
       'id': -3,
       'date': '2026-10-17',
@@ -312,16 +336,5 @@ void main() {
     });
     expect(e.fsOnly, isTrue);
     expect(e.id, -3);
-
-    final f = MediaFile.fromJson({
-      'name': 'pic.jpg',
-      'path': '/srv/pic.jpg',
-      'date': '2026-10-17',
-      'type': 'image',
-      'hasThumb': true,
-    });
-    expect(f.isImage, isTrue);
-    expect(f.isVideo, isFalse);
-    expect(f.hasThumb, isTrue);
   });
 }

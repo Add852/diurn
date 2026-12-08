@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'lightbox.dart';
+import 'obsidian.dart';
 import 'widgets/entry_date_picker.dart';
 
-/// Today tab: the no-AI form interface (GET /api/form + POST /api/entries).
-/// Verbatim answers -> server renders the template -> {date}.md.
+/// Today tab: render template answers into a local {date}.md note.
 class FormScreen extends StatefulWidget {
   final Api api;
   final ValueListenable<int>? refreshSignal;
@@ -14,14 +14,16 @@ class FormScreen extends StatefulWidget {
   /// FAB Write on the Today tab — triggers the form save.
   final ValueListenable<int>? saveTrigger;
 
-  /// Shown when the profile has no questions (fresh server).
+  /// Shown when the profile has no questions.
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onSaved;
   const FormScreen({
     super.key,
     required this.api,
     this.refreshSignal,
     this.saveTrigger,
     this.onOpenSettings,
+    this.onSaved,
   });
 
   @override
@@ -38,7 +40,7 @@ class _FormScreenState extends State<FormScreen> {
   /// Latest loaded form — the FAB save trigger needs the current date.
   FormInfo? _info;
 
-  /// Chosen entry day (null = the server's "today" from GET /api/form).
+  /// Chosen entry day (null = the local offset-adjusted today).
   String? _date;
   List<MediaFile> _dayMedia = const [];
   String? _mediaRequest;
@@ -88,7 +90,7 @@ class _FormScreenState extends State<FormScreen> {
       if (!mounted) return;
       setState(() => _entryDates = dates.toSet());
     } catch (_) {
-      // the server still guards conflicts if this prefetch fails
+      // local storage still guards conflicts if this prefetch fails
     }
   }
 
@@ -163,8 +165,7 @@ class _FormScreenState extends State<FormScreen> {
 
   Future<void> _save(String date, {bool overwrite = false}) async {
     // Warn BEFORE the request when the locally known entry dates include the
-    // selected day. The server still guards fs-only/external notes that this
-    // list may not know about yet.
+    // selected day. Local storage also guards externally created notes.
     if (!overwrite && _entryDates.contains(date)) {
       if (await _confirmOverwrite(date) != true) return;
       overwrite = true;
@@ -185,6 +186,7 @@ class _FormScreenState extends State<FormScreen> {
         _saving = false;
         _entryDates = {..._entryDates, date};
       });
+      widget.onSaved?.call();
     } on EntryExistsException {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -262,6 +264,13 @@ class _FormScreenState extends State<FormScreen> {
                   }),
                   child: const Text('Write again'),
                 ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => openEntryInObsidian(
+                      context, widget.api.notesUri, _savedDate!),
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('Open in Obsidian'),
+                ),
               ],
             ),
           );
@@ -288,6 +297,12 @@ class _FormScreenState extends State<FormScreen> {
                   icon: const Icon(Icons.calendar_month_outlined),
                   tooltip: 'Choose day',
                   onPressed: () => _pickDate(selected),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.open_in_new),
+                  tooltip: 'Open in Obsidian',
+                  onPressed: () => openEntryInObsidian(
+                      context, widget.api.notesUri, selected),
                 ),
               ],
             ),

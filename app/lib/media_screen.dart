@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -10,8 +8,7 @@ import 'lightbox.dart';
 import 'widgets/loading_image.dart';
 import 'widgets/sticky_header.dart';
 
-/// Media tab: media_cache rows grouped by capture day (parity with the old
-/// media-view: newest day on top, day headers, thumbs from the scan).
+/// Media tab: MediaStore assets grouped by capture day, newest first.
 class MediaScreen extends StatefulWidget {
   final Api api;
   final ValueListenable<int>? refreshSignal;
@@ -33,17 +30,9 @@ class MediaScreen extends StatefulWidget {
 
 class _MediaScreenState extends State<MediaScreen> {
   late Future<(List<MediaFile>, String, bool, List<String>)> _files;
-  int _retries = 0;
-  Timer? _pollTimer;
-  int _polls = 0;
 
-  /// last completed load — polls swap the future, which would otherwise
-  /// flash the whole tab back to a spinner every 3s
+  /// last completed load — reloads keep existing tiles visible
   (List<MediaFile>, String, bool, List<String>)? _lastData;
-
-  /// row count from the last cheap status poll — a change means the scan
-  /// indexed new files and the list needs refetching
-  int _lastCount = -1;
 
   /// day grouping depends only on the file list, not on rebuilds
   List<MediaFile>? _groupSource;
@@ -67,7 +56,6 @@ class _MediaScreenState extends State<MediaScreen> {
   void dispose() {
     widget.refreshSignal?.removeListener(_reload);
     widget.gridScale?.removeListener(_onScale);
-    _pollTimer?.cancel();
     super.dispose();
   }
 
@@ -88,25 +76,7 @@ class _MediaScreenState extends State<MediaScreen> {
     setState(() {
       _files = _load(refresh: refresh);
     });
-    final (files, folder, scanning, _) = await _files;
-    if (!mounted) return;
-    _pollTimer?.cancel();
-    if (scanning && _polls < 600) {
-      // a scan is in flight — poll the cheap status endpoint and refetch
-      // the file list only when new rows actually landed
-      _polls++;
-      _lastCount = files.length;
-      _pollTimer = Timer(const Duration(seconds: 3), _pollStatus);
-    } else if (!scanning) {
-      _polls = 0;
-    }
-    if (files.isEmpty && folder.isNotEmpty && !scanning && _retries < 3) {
-      // empty even after the scan finished — retry a few times automatically
-      _retries++;
-      _pollTimer = Timer(const Duration(seconds: 2), _reload);
-    } else if (files.isNotEmpty) {
-      _retries = 0;
-    }
+    await _files;
   }
 
   /// Open the note for [day] — fetched on demand, so the media list only
@@ -128,34 +98,6 @@ class _MediaScreenState extends State<MediaScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not open the entry: $e')),
       );
-    }
-  }
-
-  /// Cheap poll used while the server is scanning: asks only for
-  /// {scanning,count} and refetches the (large) file list only when the
-  /// scan actually indexed new rows. Polling the full list every 3s
-  /// re-downloaded the entire library — megabytes per poll on a big library.
-  Future<void> _pollStatus() async {
-    if (!mounted) return;
-    try {
-      final (scanning, count) = await widget.api.mediaStatus();
-      if (!mounted) return;
-      if (count != _lastCount) {
-        _lastCount = count;
-        await _reload();
-        return;
-      }
-      if (!scanning) {
-        _polls = 0;
-        return;
-      }
-      if (_polls < 600) {
-        _polls++;
-        _pollTimer = Timer(const Duration(seconds: 3), _pollStatus);
-      }
-    } catch (_) {
-      // transient failure — back off and retry the full reload path
-      _pollTimer = Timer(const Duration(seconds: 3), _reload);
     }
   }
 
@@ -184,7 +126,7 @@ class _MediaScreenState extends State<MediaScreen> {
                 ? 'Media library folder is not configured'
                 : scanning
                     ? 'Scanning media library — first results appear here'
-                    : 'No media found in $folder\n\nPull down to refresh — the server scans in the background';
+                    : 'No media found in the selected albums\n\nPull down to refresh or change albums in Settings';
             return ListView(
               children: [
                 const SizedBox(height: 120),
