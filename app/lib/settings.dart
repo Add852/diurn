@@ -454,17 +454,6 @@ class _SettingsFormState extends State<_SettingsForm> {
     await _discardDraft();
   }
 
-  Future<void> _loadTemplate(String path) async {
-    if (path.isEmpty) return;
-    try {
-      final content = await widget.api.templateContent(path);
-      if (!mounted) return;
-      setState(() => _templateCtrl.text = content);
-    } catch (_) {
-      // unreadable file: keep the editor as-is; save will surface the error
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -630,8 +619,11 @@ class _SettingsFormState extends State<_SettingsForm> {
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.folder_outlined),
           title: const Text('Notes folder'),
-          subtitle: Text(friendlyStorageLocation(widget.api.notesUri),
-              style: const TextStyle(fontSize: 12)),
+          subtitle: Text(
+            '${friendlyStorageLocation(widget.api.notesUri)}\n'
+            'Entry files must be named YYYY-MM-DD.md.',
+            style: const TextStyle(fontSize: 12),
+          ),
           trailing: const Icon(Icons.edit_outlined),
           onTap: () => widget.onChangeNotesFolder?.call(),
         ),
@@ -834,24 +826,13 @@ class _SettingsFormState extends State<_SettingsForm> {
         const SizedBox(height: 20),
         _section('Entry template'),
         if (_txt('template_note_path').isNotEmpty) ...[
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Template content',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: 0.7),
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, size: 20),
-                tooltip: 'Reload from file',
-                onPressed: () => _loadTemplate(_txt('template_note_path')),
-              ),
-            ],
+          Text(
+            'Template content',
+            style: TextStyle(
+              fontSize: 13,
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.7),
+            ),
           ),
           const SizedBox(height: 6),
           TextFormField(

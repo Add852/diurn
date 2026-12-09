@@ -41,7 +41,7 @@ class _MediaScreenState extends State<MediaScreen> {
   @override
   void initState() {
     super.initState();
-    _files = _load();
+    _files = _load(useCache: true);
     widget.refreshSignal?.addListener(_reload);
     widget.gridScale?.addListener(_onScale);
   }
@@ -59,15 +59,33 @@ class _MediaScreenState extends State<MediaScreen> {
     super.dispose();
   }
 
-  Future<(List<MediaFile>, String, bool, List<String>)> _load({bool refresh = false}) async {
-    // parallel — these were sequential, so every load paid two round trips
+  Future<(List<MediaFile>, String, bool, List<String>)> _load({
+    bool refresh = false,
+    bool useCache = false,
+  }) async {
+    if (useCache) {
+      final cached = await widget.api.cachedMediaFiles();
+      // Cold start: a bounded recent-items pass avoids waiting for the full
+      // library. Warm start: the last complete snapshot paints immediately.
+      final preview = cached.isNotEmpty
+          ? cached
+          : await widget.api.recentMediaFiles();
+      if (preview.isNotEmpty && mounted) {
+        _lastData = (
+          preview,
+          'Device gallery',
+          true,
+          _lastData?.$4 ?? const <String>[],
+        );
+        setState(() {});
+      }
+    }
+    // MediaStore metadata and SAF entry dates load independently of thumbnails.
     final results = await Future.wait([
       widget.api.mediaFiles(refresh: refresh),
       widget.api.entryDates(),
     ]);
     final (files, folder, scanning) = results[0] as (List<MediaFile>, String, bool);
-    // dates only feed the per-day "view entry" button — the full note is
-    // fetched on demand when the button is tapped
     final dates = results[1] as List<String>;
     return (files, folder, scanning, dates);
   }
@@ -108,14 +126,14 @@ class _MediaScreenState extends State<MediaScreen> {
       child: FutureBuilder<(List<MediaFile>, String, bool, List<String>)>(
         future: _files,
         builder: (context, snap) {
-          if (snap.hasError) {
-            return ListView(children: [
-              const SizedBox(height: 80),
-              Center(child: Text('${snap.error}')),
-            ]);
-          }
           final data = snap.data ?? _lastData;
           if (data == null) {
+            if (snap.hasError) {
+              return ListView(children: [
+                const SizedBox(height: 80),
+                Center(child: Text('${snap.error}')),
+              ]);
+            }
             return const Center(child: CircularProgressIndicator());
           }
           _lastData = data;
@@ -167,7 +185,7 @@ class _MediaScreenState extends State<MediaScreen> {
         final groups = _groups;
         return CustomScrollView(
           slivers: [
-            if (scanning)
+            if (scanning && !snap.hasError)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),

@@ -16,9 +16,11 @@ remote-note mode.
   previous journal immediately while SAF refreshes it. Successful local writes
   update this snapshot immediately.
 - **Media:** Android MediaStore images and videos. Settings → Storage → Local
-  media selects albums; a fresh configuration selects every album. Native
-  thumbnails are cached in app-private device storage. Original media is never
-  copied into that cache.
+  media selects albums; a fresh configuration selects every album. A recent-
+  items pass paints cold starts quickly, complete metadata snapshots paint warm
+  starts, and all tabs share one fresh library scan. Native thumbnails are
+  cached in app-private device storage; video playback URIs resolve on demand.
+  Original media is never copied into that cache.
 
 ### Remote libraries
 
@@ -30,6 +32,16 @@ server credentials.
 Immich can also be integrated directly through its HTTP API with a server URL
 and API key. **Immich is not currently implemented**; it would be a separate
 source, not a hosted Diurn backend.
+
+## Runtime boundaries
+
+- `Api` is the small facade shared by screens.
+- `LocalStore` owns SAF notes, app-local configuration, and journal snapshots.
+- `DeviceMediaStore` owns MediaStore queries, album selection, media snapshots,
+  and scan sharing. Thumbnail bytes have a separate device-cache lifecycle.
+- Screens keep previous content during refreshes. SAF and MediaStore remain the
+  sources of truth; every cache is disposable and validated by folder or media
+  configuration.
 
 ## Features
 

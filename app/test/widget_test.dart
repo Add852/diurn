@@ -12,7 +12,9 @@ import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/form.dart';
 import 'package:diurn/journal.dart';
+import 'package:diurn/local/device_media_store.dart';
 import 'package:diurn/local/local_store.dart';
+import 'package:diurn/media_screen.dart';
 import 'package:diurn/obsidian.dart';
 import 'package:diurn/settings.dart';
 import 'package:diurn/widgets/timezone_field.dart';
@@ -39,6 +41,38 @@ class _CachedJournalApi extends Api {
   @override
   Future<List<MediaFile>> mediaDays() async => [];
 
+}
+
+class _CachedMediaApi extends Api {
+  final freshMedia = Completer<(List<MediaFile>, String, bool)>();
+  final bool hasSnapshot;
+  _CachedMediaApi({this.hasSnapshot = true})
+      : super(LocalStore('content://notes'));
+
+  static MediaFile file(String day) => MediaFile(
+        name: 'photo.jpg',
+        path: 'mediastore:$day',
+        date: day,
+        type: 'image',
+        hasThumb: true,
+      );
+
+  @override
+  Future<List<MediaFile>> cachedMediaFiles({String? date}) async =>
+      hasSnapshot ? [file('2026-01-10')] : [];
+
+  @override
+  Future<List<MediaFile>> recentMediaFiles() async => [file('2026-01-10')];
+
+  @override
+  Future<(List<MediaFile>, String, bool)> mediaFiles({
+    bool refresh = false,
+    String? date,
+  }) =>
+      freshMedia.future;
+
+  @override
+  Future<List<String>> entryDates() async => [];
 }
 
 class _FormApi extends Api {
@@ -193,6 +227,77 @@ void main() {
     expect(find.text('February 2026'), findsOneWidget);
     expect(find.text('January 2026'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  test('media snapshot is validated against album and day offset', () async {
+    final temp = await Directory.systemTemp.createTemp('diurn-media-cache');
+    addTearDown(() => temp.delete(recursive: true));
+    final file = _CachedMediaApi.file('2026-01-10');
+    await File('${temp.path}/media_files.json').writeAsString(
+      '{"signature":"camera|0","files":['
+      '{"name":"photo.jpg","path":"mediastore:2026-01-10",'
+      '"date":"2026-01-10","takenAt":null,"type":"image",'
+      '"hasThumb":true}]}',
+    );
+    final store = DeviceMediaStore(
+      () async => const LocalMediaConfig(
+        dayOffsetHours: 0,
+        albumIds: {'camera'},
+      ),
+      cacheDirectory: temp,
+    );
+    expect((await store.cachedFiles()).single.toJson(), file.toJson());
+
+    final changed = DeviceMediaStore(
+      () async => const LocalMediaConfig(
+        dayOffsetHours: 1,
+        albumIds: {'camera'},
+      ),
+      cacheDirectory: temp,
+    );
+    expect(await changed.cachedFiles(), isEmpty);
+  });
+
+  testWidgets('media paints its snapshot while the library refreshes',
+      (tester) async {
+    final api = _CachedMediaApi();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MediaScreen(api: api)),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Saturday, 10 January'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    api.freshMedia.complete((
+      [_CachedMediaApi.file('2026-02-10')],
+      'Device gallery',
+      false,
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Tuesday, 10 February'), findsOneWidget);
+    expect(find.text('Saturday, 10 January'), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('media shows recent items during a cold full-library scan',
+      (tester) async {
+    final api = _CachedMediaApi(hasSnapshot: false);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MediaScreen(api: api)),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Saturday, 10 January'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    api.freshMedia.complete((<MediaFile>[], 'Device gallery', false));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('No media found in the selected albums\n\n'
+        'Pull down to refresh or change albums in Settings'), findsOneWidget);
   });
 
   test('local media config persists selected albums', () async {

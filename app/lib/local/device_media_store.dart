@@ -1,20 +1,26 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../api.dart';
 
 /// Android device-gallery media through MediaStore (photo_manager).
-/// Independent of the notes folder and of any remote server.
 class DeviceMediaStore {
   final Future<LocalMediaConfig> Function() _readConfig;
+  final Directory? cacheDirectory;
   List<MediaFile>? _cache;
   DateTime? _cacheTime;
   String _cacheSignature = '';
+  Future<List<MediaFile>>? _inFlight;
+  String _inFlightSignature = '';
+  int _generation = 0;
 
-  DeviceMediaStore(this._readConfig);
+  DeviceMediaStore(this._readConfig, {this.cacheDirectory});
 
-  /// Every tab initializes together, but Android allows only one permission
-  /// request at a time. Share the same request across all callers instead of
-  /// triggering overlapping prompts that Android cancels.
+  /// Android allows only one permission request at a time. All tabs share it.
   static Future<void>? _permissionRequest;
 
   Future<void> _permission() async {
@@ -50,16 +56,81 @@ class DeviceMediaStore {
       '${_ymd(d)} ${d.hour.toString().padLeft(2, '0')}:'
       '${d.minute.toString().padLeft(2, '0')}';
 
-  Future<List<AssetEntity>> _assets(LocalMediaConfig config) async {
+  static String _signature(LocalMediaConfig config) {
+    final ids = (config.albumIds?.toList() ?? <String>[])..sort();
+    final albums = config.albumIds == null ? 'all' : ids.join(',');
+    return '$albums|${config.dayOffsetHours}';
+  }
+
+  static List<MediaFile> _onDate(List<MediaFile> files, String? date) =>
+      files.where((file) => date == null || file.date == date).toList();
+
+  Future<File> _snapshotFile() async {
+    final base = cacheDirectory ?? await getApplicationCacheDirectory();
+    await base.create(recursive: true);
+    return File('${base.path}/media_files.json');
+  }
+
+  /// Last complete library snapshot. Unlike the 30-second fresh cache, this
+  /// may be stale: callers paint it while [files] reconciles MediaStore.
+  Future<List<MediaFile>> cachedFiles({String? date}) async {
+    final config = await _readConfig();
+    final signature = _signature(config);
+    final memory = _cache;
+    if (memory != null && _cacheSignature == signature) {
+      return _onDate(memory, date);
+    }
+    try {
+      final payload = jsonDecode(await (await _snapshotFile()).readAsString())
+          as Map<String, dynamic>;
+      if (payload['signature'] != signature) return const [];
+      final files = (payload['files'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(MediaFile.fromJson)
+          .toList();
+      _cache = files;
+      _cacheSignature = signature;
+      _cacheTime = null; // stale until a fresh MediaStore read completes
+      return _onDate(files, date);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _writeSnapshot(List<MediaFile> files, String signature) async {
+    try {
+      final file = await _snapshotFile();
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsString(jsonEncode({
+        'signature': signature,
+        'files': files.map((file) => file.toJson()).toList(),
+      }));
+      await temp.rename(file.path);
+    } catch (_) {
+      // Metadata caching is optional; original media remains available.
+    }
+  }
+
+  Future<List<AssetPathEntity>> _paths(LocalMediaConfig config) {
     final all = config.albumIds == null;
-    final paths = await PhotoManager.getAssetPathList(
+    return PhotoManager.getAssetPathList(
       hasAll: all,
       onlyAll: all,
       type: RequestType.common,
+      filterOption: FilterOptionGroup(
+        orders: const [OrderOption()], // newest capture first
+      ),
     );
+  }
+
+  Future<List<AssetEntity>> _assets(LocalMediaConfig config) async {
+    final paths = await _paths(config);
     final assets = <String, AssetEntity>{};
     for (final album in paths) {
-      if (!all && !config.albumIds!.contains(album.id)) continue;
+      if (config.albumIds != null &&
+          !config.albumIds!.contains(album.id)) {
+        continue;
+      }
       final count = await album.assetCountAsync;
       if (count == 0) continue;
       for (final asset in await album.getAssetListPaged(page: 0, size: count)) {
@@ -69,7 +140,60 @@ class DeviceMediaStore {
     return assets.values.toList();
   }
 
-  /// Albums available for the Settings → Local media picker.
+  List<MediaFile> _convert(
+    Iterable<AssetEntity> assets,
+    LocalMediaConfig config,
+  ) {
+    final out = <MediaFile>[];
+    for (final asset in assets) {
+      if (asset.type != AssetType.image && asset.type != AssetType.video) {
+        continue;
+      }
+      final instant = asset.createDateTime;
+      final journalDay = instant.subtract(
+        Duration(hours: config.dayOffsetHours),
+      );
+      out.add(MediaFile(
+        name: asset.title ?? 'Media ${asset.id}',
+        path: 'mediastore:${asset.id}',
+        date: _ymd(journalDay),
+        takenAt: _wall(instant),
+        type: asset.type == AssetType.video ? 'video' : 'image',
+        hasThumb: true,
+      ));
+    }
+    out.sort((a, b) {
+      final day = (b.date ?? '').compareTo(a.date ?? '');
+      if (day != 0) return day;
+      final time = (a.takenAt ?? '').compareTo(b.takenAt ?? '');
+      return time != 0 ? time : a.path.compareTo(b.path);
+    });
+    return out;
+  }
+
+  /// Small cold-start pass: show recent tiles while the full scan runs.
+  Future<List<MediaFile>> recentFiles({int limit = 120}) async {
+    final config = await _readConfig();
+    if (config.albumIds?.isEmpty == true) return const [];
+    await _permission();
+    final paths = await _paths(config);
+    final assets = <String, AssetEntity>{};
+    for (final album in paths) {
+      if (config.albumIds != null &&
+          !config.albumIds!.contains(album.id)) {
+        continue;
+      }
+      final count = await album.assetCountAsync;
+      if (count == 0) continue;
+      final pageSize = count < 40 ? count : 40;
+      for (final asset
+          in await album.getAssetListPaged(page: 0, size: pageSize)) {
+        assets[asset.id] = asset;
+      }
+    }
+    return _convert(assets.values, config).take(limit).toList();
+  }
+
   Future<List<MediaAlbum>> albums() async {
     await _permission();
     final paths = await PhotoManager.getAssetPathList(
@@ -88,73 +212,70 @@ class DeviceMediaStore {
     return out;
   }
 
+  Future<List<MediaFile>> _loadAll(
+    LocalMediaConfig config,
+    String signature,
+    int generation,
+  ) async {
+    if (config.albumIds?.isEmpty == true) return <MediaFile>[];
+    await _permission();
+    final assets = await _assets(config);
+    final out = _convert(assets, config);
+    if (generation == _generation) {
+      _cache = out;
+      _cacheTime = DateTime.now();
+      _cacheSignature = signature;
+      unawaited(_writeSnapshot(out, signature));
+    }
+    return out;
+  }
+
   Future<List<MediaFile>> files({String? date, bool refresh = false}) async {
     final config = await _readConfig();
-    final ids = (config.albumIds?.toList() ?? <String>[])..sort();
-    final signature = config.albumIds == null ? 'all' : ids.join(',');
+    final signature = _signature(config);
     final cached = _cache;
     if (!refresh &&
         cached != null &&
         _cacheTime != null &&
         signature == _cacheSignature &&
         DateTime.now().difference(_cacheTime!) < const Duration(seconds: 30)) {
-      return cached.where((f) => date == null || f.date == date).toList();
+      return _onDate(cached, date);
     }
-    await _permission();
-    if (config.albumIds?.isEmpty == true) {
-      _cache = <MediaFile>[];
-      _cacheTime = DateTime.now();
-      _cacheSignature = signature;
-      return const [];
+
+    // Journal covers, Today, and Media initialize together. Share one full
+    // MediaStore scan instead of reading every album once per tab.
+    final pending = _inFlight;
+    if (pending != null && _inFlightSignature == signature) {
+      return _onDate(await pending, date);
     }
-    final assets = await _assets(config);
-    final out = <MediaFile>[];
-    for (final asset in assets) {
-      if (asset.type != AssetType.image && asset.type != AssetType.video) {
-        continue;
-      }
-      final instant = asset.createDateTime;
-      final journalDay = instant.subtract(
-        Duration(hours: config.dayOffsetHours),
-      );
-      final day = _ymd(journalDay);
-      final video = asset.type == AssetType.video;
-      out.add(MediaFile(
-        name: asset.title ?? 'Media ${asset.id}',
-        path: 'mediastore:${asset.id}',
-        date: day,
-        takenAt: _wall(instant),
-        type: video ? 'video' : 'image',
-        hasThumb: true,
-        playUrl: video ? await asset.getMediaUrl() : null,
-      ));
+    final generation = ++_generation;
+    final request = _loadAll(config, signature, generation);
+    _inFlight = request;
+    _inFlightSignature = signature;
+    try {
+      return _onDate(await request, date);
+    } finally {
+      if (identical(_inFlight, request)) _inFlight = null;
     }
-    out.sort((a, b) {
-      final day = (b.date ?? '').compareTo(a.date ?? '');
-      if (day != 0) return day;
-      final time = (a.takenAt ?? '').compareTo(b.takenAt ?? '');
-      return time != 0 ? time : a.path.compareTo(b.path);
-    });
-    _cache = out;
-    _cacheTime = DateTime.now();
-    _cacheSignature = signature;
-    // Cache the full library even when the caller needs one day, otherwise a
-    // form-strip query would briefly hide every other day from the media tab.
-    return out.where((f) => date == null || f.date == date).toList();
   }
 
   Future<List<MediaFile>> days() async {
     final all = await files();
     final byDay = <String, MediaFile>{};
-    for (final f in all) {
-      if (f.date != null) byDay.putIfAbsent(f.date!, () => f);
+    for (final file in all) {
+      if (file.date != null) byDay.putIfAbsent(file.date!, () => file);
     }
     return byDay.values.toList();
   }
 
-  void clear() {
+  Future<void> clear() async {
+    _generation++;
     _cache = null;
     _cacheTime = null;
     _cacheSignature = '';
+    try {
+      final file = await _snapshotFile();
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
   }
 }

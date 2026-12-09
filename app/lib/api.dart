@@ -51,7 +51,6 @@ class MediaFile {
   final String? takenAt;
   final String type; // image | video
   final bool hasThumb;
-  final String? playUrl;
   const MediaFile({
     required this.name,
     required this.path,
@@ -59,8 +58,25 @@ class MediaFile {
     this.takenAt,
     required this.type,
     required this.hasThumb,
-    this.playUrl,
   });
+
+  factory MediaFile.fromJson(Map<String, dynamic> j) => MediaFile(
+        name: j['name'] as String,
+        path: j['path'] as String,
+        date: j['date'] as String?,
+        takenAt: j['takenAt'] as String?,
+        type: j['type'] as String,
+        hasThumb: j['hasThumb'] as bool? ?? true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'path': path,
+        'date': date,
+        'takenAt': takenAt,
+        'type': type,
+        'hasThumb': hasThumb,
+      };
 
   bool get isVideo => type == 'video';
   bool get isImage => type == 'image';
@@ -116,6 +132,9 @@ class Api {
   String thumbUrl(String path) => '$path?thumb=1';
 
   Future<List<MediaAlbum>> localAlbums() => _device.albums();
+  Future<List<MediaFile>> cachedMediaFiles({String? date}) =>
+      _device.cachedFiles(date: date);
+  Future<List<MediaFile>> recentMediaFiles() => _device.recentFiles();
   Future<List<Entry>> cachedEntries() => local.cachedEntries();
   Future<List<Entry>> entries({String? year, String? month, String? date}) =>
       local.entries(year: year, month: month, date: date);
@@ -146,7 +165,7 @@ class Api {
   }
 
   Future<int> clearMediaCache() async {
-    _device.clear();
+    await _device.clear();
     return MediaBytesCache.instance.clear();
   }
 
@@ -162,7 +181,6 @@ class Api {
           List<Map<String, dynamic>> questions,
           {String? templateContent}) =>
       local.saveSettings(profile, questions, templateContent: templateContent);
-  Future<String> templateContent(String path) => local.templateContent();
   Future<void> resetDefaults() => local.resetDefaults();
 }
 

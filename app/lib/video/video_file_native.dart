@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 /// media_kit-based player for native platforms.
 class VideoFileWidget extends StatefulWidget {
@@ -14,6 +15,7 @@ class VideoFileWidget extends StatefulWidget {
 class _VideoFileWidgetState extends State<VideoFileWidget> {
   late final Player _player;
   late final VideoController _controller;
+  String? _error;
 
   @override
   void initState() {
@@ -27,7 +29,24 @@ class _VideoFileWidgetState extends State<VideoFileWidget> {
       configuration: const VideoControllerConfiguration(
           enableHardwareAcceleration: false),
     );
-    _player.open(Media(widget.url));
+    _open();
+  }
+
+  Future<void> _open() async {
+    try {
+      var url = widget.url;
+      // MediaStore playback URLs are resolved only when a video is opened,
+      // not for every video while the gallery grid is being built.
+      if (url.startsWith('mediastore:')) {
+        final id = url.substring('mediastore:'.length);
+        final asset = await AssetEntity.fromId(id);
+        url = await asset?.getMediaUrl() ?? '';
+      }
+      if (url.isEmpty) throw StateError('Video is no longer available');
+      await _player.open(Media(url));
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
   }
 
   @override
@@ -38,6 +57,9 @@ class _VideoFileWidgetState extends State<VideoFileWidget> {
 
   @override
   Widget build(BuildContext context) {
+    if (_error != null) {
+      return Center(child: Text('Could not play video: $_error'));
+    }
     return Video(controller: _controller);
   }
 }
