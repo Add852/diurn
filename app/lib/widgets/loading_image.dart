@@ -9,6 +9,7 @@ import 'disk_image.dart';
 class LoadingImage extends StatefulWidget {
   final String url;
   final BoxFit fit;
+  final Map<String, String> headers;
 
   /// Shown in place of the spinner on decode/server failure.
   final Widget? errorWidget;
@@ -17,6 +18,7 @@ class LoadingImage extends StatefulWidget {
     super.key,
     required this.url,
     this.fit = BoxFit.cover,
+    this.headers = const {},
     this.errorWidget,
   });
 
@@ -44,7 +46,7 @@ class _LoadingImageState extends State<LoadingImage> {
         else
           Positioned.fill(
             child: Image(
-              image: MediaImageProvider(widget.url),
+              image: MediaImageProvider(widget.url, headers: widget.headers),
               gaplessPlayback: true,
               fit: widget.fit,
               frameBuilder: (context, child, frame, wasSynchronous) {

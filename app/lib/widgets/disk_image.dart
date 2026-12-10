@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
@@ -149,13 +150,20 @@ class MediaBytesCache {
   }
 }
 
+final http.Client _client = http.Client();
+
 /// ImageProvider that serves bytes through [MediaBytesCache].
 /// Drop-in for Image.network's provider; cacheWidth etc. still apply via
 /// the Image widget's ResizeImage wrapping.
 class MediaImageProvider extends ImageProvider<MediaImageProvider> {
   final String url;
   final double scale;
-  const MediaImageProvider(this.url, {this.scale = 1.0});
+  final Map<String, String> headers;
+  const MediaImageProvider(
+    this.url, {
+    this.scale = 1.0,
+    this.headers = const {},
+  });
 
   @override
   Future<MediaImageProvider> obtainKey(ImageConfiguration configuration) =>
@@ -177,7 +185,10 @@ class MediaImageProvider extends ImageProvider<MediaImageProvider> {
     ImageDecoderCallback decode,
   ) async {
     Uint8List? bytes = await MediaBytesCache.instance.read(key.url);
-    if (bytes == null && !key.url.startsWith('mediastore:')) {
+    if (bytes == null &&
+        !key.url.startsWith('mediastore:') &&
+        !key.url.startsWith('http://') &&
+        !key.url.startsWith('https://')) {
       throw StateError('Unsupported local media URI: ${key.url}');
     }
     if (bytes == null && key.url.startsWith('mediastore:')) {
@@ -195,14 +206,27 @@ class MediaImageProvider extends ImageProvider<MediaImageProvider> {
       // Cache generated thumbnails; originals already live on this device,
       // so duplicating them in the cache would only waste storage.
       if (thumb) unawaited(MediaBytesCache.instance.write(key.url, bytes));
+    } else if (bytes == null) {
+      final response = await _client.get(
+        Uri.parse(key.url),
+        headers: key.headers,
+      );
+      if (response.statusCode != 200) {
+        throw StateError('HTTP ${response.statusCode} for ${key.url}');
+      }
+      bytes = response.bodyBytes;
+      unawaited(MediaBytesCache.instance.write(key.url, bytes));
     }
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes!);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     return decode(buffer);
   }
 
   @override
   bool operator ==(Object other) =>
-      other is MediaImageProvider && other.url == url && other.scale == scale;
+      other is MediaImageProvider &&
+      other.url == url &&
+      other.scale == scale &&
+      mapEquals(other.headers, headers);
 
   @override
   int get hashCode => Object.hash(url, scale);

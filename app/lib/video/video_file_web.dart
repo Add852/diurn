@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
-/// video_player-based player for web (HTML5 video; Range streaming from
-/// the Rust server works as-is).
+/// video_player-based player for web (HTML5 video with Range streaming).
 class VideoFileWidget extends StatefulWidget {
   final String url;
-  const VideoFileWidget({super.key, required this.url});
+  final Map<String, String> headers;
+  const VideoFileWidget({
+    super.key,
+    required this.url,
+    this.headers = const {},
+  });
 
   @override
   State<VideoFileWidget> createState() => _VideoFileWidgetState();
@@ -17,7 +21,10 @@ class _VideoFileWidgetState extends State<VideoFileWidget> {
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _controller = VideoPlayerController.networkUrl(
+      Uri.parse(widget.url),
+      httpHeaders: widget.headers,
+    );
     _controller.initialize().then((_) {
       if (!mounted) return;
       setState(() {});

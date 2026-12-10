@@ -6,7 +6,12 @@ import 'package:photo_manager/photo_manager.dart';
 /// media_kit-based player for native platforms.
 class VideoFileWidget extends StatefulWidget {
   final String url;
-  const VideoFileWidget({super.key, required this.url});
+  final Map<String, String> headers;
+  const VideoFileWidget({
+    super.key,
+    required this.url,
+    this.headers = const {},
+  });
 
   @override
   State<VideoFileWidget> createState() => _VideoFileWidgetState();
@@ -43,7 +48,7 @@ class _VideoFileWidgetState extends State<VideoFileWidget> {
         url = await asset?.getMediaUrl() ?? '';
       }
       if (url.isEmpty) throw StateError('Video is no longer available');
-      await _player.open(Media(url));
+      await _player.open(Media(url, httpHeaders: widget.headers));
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }

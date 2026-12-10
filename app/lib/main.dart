@@ -7,6 +7,7 @@ import 'package:timezone/data/latest.dart' as tzdata;
 
 import 'api.dart';
 import 'form.dart';
+import 'immich/immich_store.dart';
 import 'journal.dart';
 import 'local/local_store.dart';
 import 'media_screen.dart';
@@ -217,7 +218,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openLocal(String uri) async {
     try {
-      final api = Api(LocalStore(uri));
+      final api = Api(
+        LocalStore(uri),
+        immich: await ImmichStore.load(),
+      );
       // Initializes app-local defaults before any tab reads them.
       await api.settings();
       if (!mounted) return;

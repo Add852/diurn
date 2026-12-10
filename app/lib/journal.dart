@@ -601,12 +601,20 @@ class _EntryCard extends StatelessWidget {
           children: [
               if (onPhoto) ...[
                 if (dayMedia.first.hasThumb)
-                  LoadingImage(url: api.thumbUrl(dayMedia.first.path))
+                  LoadingImage(
+                    url: api.thumbUrl(dayMedia.first.path),
+                    headers: api.mediaHeaders(
+                      api.thumbUrl(dayMedia.first.path),
+                    ),
+                  )
                 else if (scanning)
                   const ShimmerBox()
                 else
                   LoadingImage(
                     url: api.mediaUrl(dayMedia.first.path),
+                    headers: api.mediaHeaders(
+                      api.mediaUrl(dayMedia.first.path),
+                    ),
                     errorWidget: const SizedBox.shrink(),
                   ),
                 // gradient scrim: dark behind the text, clear at the top

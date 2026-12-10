@@ -12,6 +12,7 @@ class ViewerScreen extends StatelessWidget {
   final String url;
   final String name;
   final bool video;
+  final Map<String, String> headers;
 
   /// Low-res thumbnail (if any) shown immediately while the full image
   /// loads — the classic blur-up.
@@ -24,6 +25,7 @@ class ViewerScreen extends StatelessWidget {
     required this.url,
     required this.name,
     required this.video,
+    this.headers = const {},
     this.previewUrl,
     this.embedded = false,
   });
@@ -32,14 +34,19 @@ class ViewerScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final body = Center(
       child: video
-          ? VideoFileWidget(url: url)
+          ? VideoFileWidget(url: url, headers: headers)
           : InteractiveViewer(
               maxScale: 8,
               child: previewUrl != null
-                  ? _ImageWithPreview(url: url, previewUrl: previewUrl!)
+                  ? _ImageWithPreview(
+                      url: url,
+                      previewUrl: previewUrl!,
+                      headers: headers,
+                    )
                   : Image(
                       // Same decode cap as the preview path below.
-                      image: ResizeImage(MediaImageProvider(url),
+                      image: ResizeImage(
+                          MediaImageProvider(url, headers: headers),
                           width: 2048, allowUpscaling: false),
                       gaplessPlayback: true,
                       fit: BoxFit.contain,
@@ -70,7 +77,12 @@ class ViewerScreen extends StatelessWidget {
 class _ImageWithPreview extends StatefulWidget {
   final String url;
   final String previewUrl;
-  const _ImageWithPreview({required this.url, required this.previewUrl});
+  final Map<String, String> headers;
+  const _ImageWithPreview({
+    required this.url,
+    required this.previewUrl,
+    this.headers = const {},
+  });
 
   @override
   State<_ImageWithPreview> createState() => _ImageWithPreviewState();
@@ -88,7 +100,8 @@ class _ImageWithPreviewState extends State<_ImageWithPreview> {
           ImageFiltered(
             imageFilter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
             child: Image(
-              image: MediaImageProvider(widget.previewUrl),
+              image: MediaImageProvider(widget.previewUrl,
+                  headers: widget.headers),
               fit: BoxFit.contain,
               gaplessPlayback: true,
               filterQuality: FilterQuality.low,
@@ -102,7 +115,8 @@ class _ImageWithPreviewState extends State<_ImageWithPreview> {
           // 2048px still zooms cleanly on phone screens.
           // ponytail: width-only cap — portrait photos decode ~22MB; cap the
           // long side instead if memory pressure shows up.
-          image: ResizeImage(MediaImageProvider(widget.url),
+          image: ResizeImage(
+              MediaImageProvider(widget.url, headers: widget.headers),
               width: 2048, allowUpscaling: false),
           frameBuilder: (context, child, frame, wasSync) {
             final loaded = wasSync || frame != null;

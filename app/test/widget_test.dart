@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:saf/saf.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -12,6 +15,7 @@ import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/form.dart';
 import 'package:diurn/journal.dart';
+import 'package:diurn/immich/immich_store.dart';
 import 'package:diurn/local/device_media_store.dart';
 import 'package:diurn/local/local_store.dart';
 import 'package:diurn/media_screen.dart';
@@ -509,6 +513,63 @@ void main() {
         'UTC+05:45');
     expect(formatUtcOffset(const Duration(minutes: -90)), 'UTC-01:30');
     expect(timezoneOptionLabel('UTC'), 'UTC+00:00 · UTC');
+  });
+
+  test('Immich maps and paginates assets without exposing credentials', () async {
+    final bodies = <String>[];
+    final store = ImmichStore(
+      'https://immich.test',
+      'secret-key',
+      client: MockClient((request) async {
+        bodies.add(request.body);
+        final second = request.body.contains('"page":2');
+        return http.Response(jsonEncode({
+          'assets': {
+            'items': [
+              {
+                'id': second ? 'video-id' : 'image-id',
+                'originalFileName': second ? 'clip.mp4' : 'photo.jpg',
+                'localDateTime': '2026-01-10T01:30:00',
+                'type': second ? 'VIDEO' : 'IMAGE',
+                'isOffline': false,
+                'isTrashed': false,
+              },
+            ],
+            'nextPage': second ? null : '2',
+            'nextCursor': null,
+          },
+        }), 200);
+      }),
+    );
+    final files = await store.files(dayOffsetHours: 2);
+    expect(files.map((file) => file.type), ['image', 'video']);
+    expect(files.first.date, '2026-01-09');
+    expect(files.first.takenAt, '2026-01-10 01:30');
+    expect(bodies.length, 2);
+    expect(store.thumbnailUrl('immich:image-id'),
+        'https://immich.test/api/assets/image-id/thumbnail?size=thumbnail');
+    expect(store.originalUrl('immich:image-id'), isNot(contains('secret-key')));
+    expect(store.playbackUrl('immich:video-id'), isNot(contains('secret-key')));
+    expect(store.headersFor(store.originalUrl('immich:image-id'))['x-api-key'],
+        'secret-key');
+  });
+
+  test('Immich merge prefers local duplicates and keeps undated items', () {
+    MediaFile media(String path, {String? taken}) => MediaFile(
+          name: 'photo.jpg',
+          path: path,
+          date: '2026-01-10',
+          takenAt: taken,
+          type: 'image',
+          hasThumb: true,
+        );
+    final merged = mergeMediaLocalFirst(
+      [media('mediastore:1', taken: '2026-01-10 10:00'), media('local:2')],
+      [media('immich:1', taken: '2026-01-10 10:00'), media('immich:2')],
+    );
+    expect(merged.length, 3);
+    expect(merged.any((file) => file.path == 'mediastore:1'), isTrue);
+    expect(merged.any((file) => file.path == 'immich:1'), isFalse);
   });
 
   test('media classification', () {

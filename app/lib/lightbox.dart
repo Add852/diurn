@@ -38,6 +38,9 @@ class MediaStrip extends StatelessWidget {
                 child: Image(
                   image: MediaImageProvider(
                     f.hasThumb ? api.thumbUrl(f.path) : api.mediaUrl(f.path),
+                    headers: api.mediaHeaders(
+                      f.hasThumb ? api.thumbUrl(f.path) : api.mediaUrl(f.path),
+                    ),
                   ),
                   fit: BoxFit.cover,
                   width: size,
@@ -116,8 +119,10 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
             onPageChanged: (i) => setState(() => _index = i),
             itemBuilder: (context, i) {
               final f = files[i];
+              final url = widget.api.mediaUrl(f.path, video: f.isVideo);
               return ViewerScreen(
-                url: widget.api.mediaUrl(f.path),
+                url: url,
+                headers: widget.api.mediaHeaders(url),
                 previewUrl: f.hasThumb ? widget.api.thumbUrl(f.path) : null,
                 name: f.name,
                 video: f.isVideo,

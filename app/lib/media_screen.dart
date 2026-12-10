@@ -268,6 +268,9 @@ class _MediaScreenState extends State<MediaScreen> {
                                 // images and videos (ffmpeg first frame)
                                 LoadingImage(
                                   url: widget.api.thumbUrl(f.path),
+                                  headers: widget.api.mediaHeaders(
+                                    widget.api.thumbUrl(f.path),
+                                  ),
                                 )
                               else if (f.isImage)
                                 // thumb pending during a scan → shimmer;
@@ -277,6 +280,9 @@ class _MediaScreenState extends State<MediaScreen> {
                                     ? const ShimmerBox()
                                     : LoadingImage(
                                         url: widget.api.mediaUrl(f.path),
+                                        headers: widget.api.mediaHeaders(
+                                          widget.api.mediaUrl(f.path),
+                                        ),
                                       )
                               else
                                 ColoredBox(

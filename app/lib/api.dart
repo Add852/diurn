@@ -1,4 +1,5 @@
 import 'local/device_media_store.dart';
+import 'immich/immich_store.dart';
 import 'widgets/disk_image.dart';
 
 const kVideoExts = {'mp4', 'mkv', 'webm', 'mov', 'avi'};
@@ -117,24 +118,99 @@ abstract class LocalBackend {
   Future<LocalMediaConfig> mediaConfig();
 }
 
-/// Local-only application facade: notes/configuration through [local], media
-/// through Android MediaStore. No Diurn server or remote credentials involved.
+/// Merge identical captures without downloading or hashing duplicates. The
+/// local copy wins for rendering/playback; undated items are not guessed.
+List<MediaFile> mergeMediaLocalFirst(
+  List<MediaFile> local,
+  List<MediaFile> remote,
+) {
+  final byIdentity = <String, MediaFile>{};
+  String key(MediaFile file) => file.takenAt == null
+      ? file.path
+      : '${file.name.toLowerCase()}|${file.takenAt}';
+  for (final file in remote) {
+    byIdentity[key(file)] = file;
+  }
+  for (final file in local) {
+    byIdentity[key(file)] = file;
+  }
+  final files = byIdentity.values.toList()
+    ..sort((a, b) {
+      final day = (b.date ?? '').compareTo(a.date ?? '');
+      if (day != 0) return day;
+      final time = (a.takenAt ?? '').compareTo(b.takenAt ?? '');
+      return time != 0 ? time : a.path.compareTo(b.path);
+    });
+  return files;
+}
+
+/// Local application facade: notes/configuration through [local], media
+/// through Android MediaStore and optional Immich.
 class Api {
   final LocalBackend local;
+  ImmichStore? immich;
   DeviceMediaStore? _deviceMedia;
-  Api(this.local);
+  Api(this.local, {this.immich});
 
   DeviceMediaStore get _device =>
       _deviceMedia ??= DeviceMediaStore(() => local.mediaConfig());
 
   String get notesUri => local.notesUri;
-  String mediaUrl(String path) => path;
-  String thumbUrl(String path) => '$path?thumb=1';
+  String mediaUrl(String path, {bool video = false}) {
+    if (path.startsWith('immich:') && immich != null) {
+      return video ? immich!.playbackUrl(path) : immich!.originalUrl(path);
+    }
+    return path;
+  }
+
+  String thumbUrl(String path) {
+    if (path.startsWith('immich:') && immich != null) {
+      return immich!.thumbnailUrl(path);
+    }
+    return '$path?thumb=1';
+  }
+
+  Map<String, String> mediaHeaders(String url) =>
+      immich?.headersFor(url) ?? const {};
+
+  Future<ImmichStore> connectImmich(String url, String apiKey) async {
+    final store = await ImmichStore.connect(url, apiKey);
+    immich = store;
+    return store;
+  }
+
+  Future<void> disconnectImmich() async {
+    await ImmichStore.disconnect();
+    immich = null;
+  }
 
   Future<List<MediaAlbum>> localAlbums() => _device.albums();
   Future<List<MediaFile>> cachedMediaFiles({String? date}) =>
       _device.cachedFiles(date: date);
-  Future<List<MediaFile>> recentMediaFiles() => _device.recentFiles();
+  Future<List<MediaFile>> recentMediaFiles() async {
+    final source = immich;
+    var files = <MediaFile>[];
+    Object? localError;
+    try {
+      files = await _device.recentFiles();
+    } catch (e) {
+      if (source == null) rethrow;
+      localError = e;
+    }
+    if (source != null) {
+      try {
+        final config = await local.mediaConfig();
+        final remote = await source.files(
+          dayOffsetHours: config.dayOffsetHours,
+          limit: 120,
+        );
+        files = mergeMediaLocalFirst(files, remote).take(120).toList();
+      } catch (_) {
+        if (localError != null) throw localError;
+      }
+    }
+    return files;
+  }
   Future<List<Entry>> cachedEntries() => local.cachedEntries();
   Future<List<Entry>> entries({String? year, String? month, String? date}) =>
       local.entries(year: year, month: month, date: date);
@@ -144,16 +220,49 @@ class Api {
     bool refresh = false,
     String? date,
   }) async {
-    final files = await _device.files(date: date, refresh: refresh);
-    return (files, 'Device gallery', false);
+    final source = immich;
+    var files = <MediaFile>[];
+    Object? localError;
+    try {
+      files = await _device.files(date: date, refresh: refresh);
+    } catch (e) {
+      if (source == null) rethrow;
+      localError = e;
+    }
+    if (source != null) {
+      if (refresh) source.clearCache();
+      try {
+        final config = await local.mediaConfig();
+        final remote = await source.files(
+          dayOffsetHours: config.dayOffsetHours,
+        );
+        files = mergeMediaLocalFirst(files, remote)
+            .where((file) => date == null || file.date == date)
+            .toList();
+      } catch (_) {
+        // Local media remains available if Immich is offline or unauthorized.
+        if (localError != null) throw localError;
+      }
+    }
+    return (files, source == null ? 'Device gallery' : 'Device + Immich', false);
   }
 
   Future<List<MediaFile>> mediaDays() async {
+    var files = <MediaFile>[];
     try {
-      return _onePerDay(await _device.days());
-    } catch (_) {
-      return [];
+      files = await _device.days();
+    } catch (_) {}
+    final source = immich;
+    if (source != null) {
+      try {
+        final config = await local.mediaConfig();
+        files = mergeMediaLocalFirst(
+          files,
+          await source.files(dayOffsetHours: config.dayOffsetHours),
+        );
+      } catch (_) {}
     }
+    return _onePerDay(files);
   }
 
   static List<MediaFile> _onePerDay(List<MediaFile> files) {
@@ -166,6 +275,7 @@ class Api {
 
   Future<int> clearMediaCache() async {
     await _device.clear();
+    immich?.clearCache();
     return MediaBytesCache.instance.clear();
   }
 

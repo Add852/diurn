@@ -610,6 +610,121 @@ class _SettingsFormState extends State<_SettingsForm> {
     });
   }
 
+  Future<void> _connectImmich() async {
+    final url = TextEditingController();
+    final key = TextEditingController();
+    var busy = false;
+    String? error;
+    final connected = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialog) => AlertDialog(
+          title: const Text('Connect Immich'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Use an API key from Immich → Administration → API Keys. '
+                'Grant asset.read, asset.view, and asset.download.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: url,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Server URL',
+                  hintText: 'https://immich.example.com',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: key,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'API key',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!, style: const TextStyle(color: Colors.redAccent)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDialog(() {
+                        busy = true;
+                        error = null;
+                      });
+                      try {
+                        await widget.api.connectImmich(url.text, key.text);
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext, true);
+                        }
+                      } catch (e) {
+                        setDialog(() {
+                          busy = false;
+                          error = '$e';
+                        });
+                      }
+                    },
+              child: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Connect'),
+            ),
+          ],
+        ),
+      ),
+    );
+    url.dispose();
+    key.dispose();
+    if (connected == true && mounted) {
+      setState(() {});
+      widget.onSaved?.call();
+    }
+  }
+
+  Future<void> _disconnectImmich() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Disconnect Immich?'),
+        content: const Text(
+          'Local media remains available. The server URL and API key are '
+          'removed from this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Disconnect'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await widget.api.disconnectImmich();
+    if (!mounted) return;
+    setState(() {});
+    widget.onSaved?.call();
+  }
+
   Widget _generalTab() {
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -633,6 +748,23 @@ class _SettingsFormState extends State<_SettingsForm> {
           title: const Text('Local media'),
           subtitle: Text(_localMediaSummary()),
           onTap: _editLocalMedia,
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.cloud_outlined),
+          title: const Text('Immich media'),
+          subtitle: Text(
+            widget.api.immich?.baseUrl ?? 'Not configured',
+            style: const TextStyle(fontSize: 12),
+          ),
+          trailing: Icon(
+            widget.api.immich == null
+                ? Icons.add_link
+                : Icons.link_off_outlined,
+          ),
+          onTap: widget.api.immich == null
+              ? _connectImmich
+              : _disconnectImmich,
         ),
         const SizedBox(height: 16),
         _section('General'),
