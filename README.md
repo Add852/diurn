@@ -18,7 +18,8 @@ remote-note mode.
 - **Media:** Android MediaStore images and videos. Settings → Storage → Local
   media selects albums; a fresh configuration selects every album. A recent-
   items pass paints cold starts quickly, complete metadata snapshots paint warm
-  starts, and all tabs share one fresh library scan. Native thumbnails are
+  starts, and all tabs share one fresh library scan. Native MediaStore change
+  notifications invalidate stale results automatically. Native thumbnails are
   cached in app-private device storage; video playback URIs resolve on demand.
   Original media is never copied into that cache.
 
@@ -52,7 +53,8 @@ other. No Diurn backend is involved.
 - **Today:** offset-adjusted local date, date picker with entry markers,
   overwrite protection, per-day media, and immediate journal updates after save.
 - **Journal:** cached startup, search, exact frontmatter filters, month groups,
-  adjustable card size, editing, deletion, and media covers.
+  adjustable card size, editing, deletion, progressive media covers, and a
+  complete per-day media strip inside each entry.
 - **Media:** selectable local albums, optional Immich assets, local-first
   deduplication, day grouping, adjustable tile size, cached thumbnails, image
   lightbox, and authenticated video playback.

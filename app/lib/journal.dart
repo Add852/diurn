@@ -156,20 +156,32 @@ class _JournalScreenState extends State<JournalScreen> {
     });
   }
 
-  /// Refresh only the per-day media covers (card backgrounds) — keeps the
-  /// existing entries in place.
+  void _publishCovers(List<MediaFile> covers) {
+    if (!mounted) return;
+    final byDate = <String, List<MediaFile>>{};
+    for (final file in covers) {
+      if (file.date != null) (byDate[file.date!] ??= []).add(file);
+    }
+    setState(() {
+      final current = _last;
+      if (current != null) _last = (current.$1, byDate, false);
+    });
+  }
+
+  /// Covers use the same progressive metadata and thumbnail cache as Media.
   Future<void> _reloadCovers() async {
+    final full = widget.api.mediaDays();
+    full.then<void>((_) {}, onError: (_) {});
     try {
-      final covers = await widget.api.mediaDays();
-      if (!mounted) return;
-      final byDate = <String, List<MediaFile>>{};
-      for (final f in covers) {
-        if (f.date != null) (byDate[f.date!] ??= []).add(f);
+      final cached = await widget.api.cachedMediaFiles();
+      if (cached.isNotEmpty) _publishCovers(cached);
+      try {
+        final recent = await widget.api.recentMediaFiles();
+        if (recent.isNotEmpty) _publishCovers(recent);
+      } catch (_) {
+        // The complete request below may still succeed.
       }
-      setState(() {
-        final current = _last;
-        if (current != null) _last = (current.$1, byDate, false);
-      });
+      _publishCovers(await full);
     } catch (e) {
       // Media is decorative on this tab — notes must remain usable.
       debugPrint('Diurn: could not load journal media covers: $e');
@@ -730,6 +742,7 @@ class _EntryScreenState extends State<EntryScreen> {
   /// edits immediately instead of keeping the pre-save parse.
   late String _current;
   late TextEditingController _editor;
+  late List<MediaFile> _media;
   bool _editing = false;
   bool _saving = false;
   String? _error;
@@ -739,8 +752,21 @@ class _EntryScreenState extends State<EntryScreen> {
   void initState() {
     super.initState();
     _current = widget.entry.markdown;
+    _media = widget.media;
+    // Journal cards carry one cover; the entry needs the whole day.
+    _loadDayMedia();
     // the editor gets the FULL note — frontmatter is editable markdown too
     _editor = TextEditingController(text: _current);
+  }
+
+  Future<void> _loadDayMedia() async {
+    try {
+      final (files, _, _) =
+          await widget.api.mediaFiles(date: widget.entry.date);
+      if (mounted) setState(() => _media = files);
+    } catch (e) {
+      debugPrint('Diurn: could not load entry media: $e');
+    }
   }
 
   @override
@@ -862,8 +888,8 @@ class _EntryScreenState extends State<EntryScreen> {
                     label: const Text('Save changes'),
                   ),
           ] else ...[
-            if (widget.media.isNotEmpty) ...[
-              MediaStrip(api: widget.api, files: widget.media),
+            if (_media.isNotEmpty) ...[
+              MediaStrip(api: widget.api, files: _media),
               const SizedBox(height: 16),
             ],
             if (fm.isNotEmpty)

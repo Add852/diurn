@@ -185,6 +185,7 @@ class Api {
   }
 
   Future<List<MediaAlbum>> localAlbums() => _device.albums();
+  void invalidateDeviceMedia() => _device.invalidate();
   Future<List<MediaFile>> cachedMediaFiles({String? date}) =>
       _device.cachedFiles(date: date);
   Future<List<MediaFile>> recentMediaFiles() async {

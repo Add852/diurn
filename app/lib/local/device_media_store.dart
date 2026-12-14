@@ -16,6 +16,9 @@ class DeviceMediaStore {
   String _cacheSignature = '';
   Future<List<MediaFile>>? _inFlight;
   String _inFlightSignature = '';
+  int _inFlightGeneration = 0;
+  Future<List<MediaFile>>? _recentInFlight;
+  String _recentSignature = '';
   int _generation = 0;
 
   DeviceMediaStore(this._readConfig, {this.cacheDirectory});
@@ -172,8 +175,10 @@ class DeviceMediaStore {
   }
 
   /// Small cold-start pass: show recent tiles while the full scan runs.
-  Future<List<MediaFile>> recentFiles({int limit = 120}) async {
-    final config = await _readConfig();
+  Future<List<MediaFile>> _loadRecent(
+    LocalMediaConfig config, {
+    int limit = 120,
+  }) async {
     if (config.albumIds?.isEmpty == true) return const [];
     await _permission();
     final paths = await _paths(config);
@@ -192,6 +197,29 @@ class DeviceMediaStore {
       }
     }
     return _convert(assets.values, config).take(limit).toList();
+  }
+
+  Future<List<MediaFile>> recentFiles({int limit = 120}) async {
+    final config = await _readConfig();
+    final signature = _signature(config);
+    final pending = _recentInFlight;
+    if (pending != null && _recentSignature == signature) return pending;
+    final request = _loadRecent(config, limit: limit);
+    _recentInFlight = request;
+    _recentSignature = signature;
+    try {
+      final files = await request;
+      // Recent items are also the journal-cover preview. Never replace a
+      // completed full-library cache with this partial list.
+      if (_cacheTime == null || _cacheSignature != signature) {
+        _cache = files;
+        _cacheTime = null;
+        _cacheSignature = signature;
+      }
+      return files;
+    } finally {
+      if (identical(_recentInFlight, request)) _recentInFlight = null;
+    }
   }
 
   Future<List<MediaAlbum>> albums() async {
@@ -245,13 +273,15 @@ class DeviceMediaStore {
     // Journal covers, Today, and Media initialize together. Share one full
     // MediaStore scan instead of reading every album once per tab.
     final pending = _inFlight;
-    if (pending != null && _inFlightSignature == signature) {
+    if (pending != null && _inFlightSignature == signature &&
+        _inFlightGeneration == _generation) {
       return _onDate(await pending, date);
     }
     final generation = ++_generation;
     final request = _loadAll(config, signature, generation);
     _inFlight = request;
     _inFlightSignature = signature;
+    _inFlightGeneration = generation;
     try {
       return _onDate(await request, date);
     } finally {
@@ -266,6 +296,13 @@ class DeviceMediaStore {
       if (file.date != null) byDay.putIfAbsent(file.date!, () => file);
     }
     return byDay.values.toList();
+  }
+
+  /// MediaStore changed: retain previews but require a fresh scan. A scan
+  /// already in flight becomes stale and cannot overwrite the next result.
+  void invalidate() {
+    _generation++;
+    _cacheTime = null;
   }
 
   Future<void> clear() async {

@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'api.dart';
 import 'format.dart';
+import 'immich/connect_dialog.dart';
 import 'widgets/timezone_field.dart';
 
 /// Settings: three tabs (General / Notes / Profile). One form state covers
@@ -611,86 +612,12 @@ class _SettingsFormState extends State<_SettingsForm> {
   }
 
   Future<void> _connectImmich() async {
-    final url = TextEditingController();
-    final key = TextEditingController();
-    var busy = false;
-    String? error;
     final connected = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialog) => AlertDialog(
-          title: const Text('Connect Immich'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Use an API key from Immich → Administration → API Keys. '
-                'Grant asset.read, asset.view, and asset.download.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: url,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(
-                  labelText: 'Server URL',
-                  hintText: 'https://immich.example.com',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: key,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'API key',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 8),
-                Text(error!, style: const TextStyle(color: Colors.redAccent)),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      setDialog(() {
-                        busy = true;
-                        error = null;
-                      });
-                      try {
-                        await widget.api.connectImmich(url.text, key.text);
-                        if (dialogContext.mounted) {
-                          Navigator.pop(dialogContext, true);
-                        }
-                      } catch (e) {
-                        setDialog(() {
-                          busy = false;
-                          error = '$e';
-                        });
-                      }
-                    },
-              child: busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Connect'),
-            ),
-          ],
-        ),
+      builder: (_) => ImmichConnectDialog(
+        onConnect: (url, key) => widget.api.connectImmich(url, key),
       ),
     );
-    url.dispose();
-    key.dispose();
     if (connected == true && mounted) {
       setState(() {});
       widget.onSaved?.call();

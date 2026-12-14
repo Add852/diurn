@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'package:saf/saf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -104,6 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Bumped when profile settings may have changed (folders, etc.) so tabs
   /// refetch — TabBarView keeps tab state alive across navigations.
   final ValueNotifier<int> _refreshTick = ValueNotifier(0);
+  final ValueNotifier<int> _mediaRefreshTick = ValueNotifier(0);
   final ValueNotifier<int> _formRefreshTick = ValueNotifier(0);
 
   /// Bumped when the FAB asks the Settings tab to save itself.
@@ -128,12 +131,15 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _refreshTick.dispose();
+    _mediaRefreshTick.dispose();
     _formRefreshTick.dispose();
     _saveTrigger.dispose();
     _writeTrigger.dispose();
     _settingsDirty.dispose();
     _gridScale.dispose();
     _journalGridScale.dispose();
+    PhotoManager.removeChangeCallback(_onDeviceMediaChanged);
+    unawaited(PhotoManager.stopChangeNotify().catchError((_) {}));
     super.dispose();
   }
 
@@ -190,6 +196,7 @@ class _HomeScreenState extends State<HomeScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (leavingSettings) _refreshTick.value++;
+        if (leavingSettings) _mediaRefreshTick.value++;
         _formRefreshTick.value++;
       });
     }
@@ -199,6 +206,15 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _boot();
+    PhotoManager.addChangeCallback(_onDeviceMediaChanged);
+    unawaited(PhotoManager.startChangeNotify().catchError((_) {}));
+  }
+
+  void _onDeviceMediaChanged(MethodCall _) {
+    _api?.invalidateDeviceMedia();
+    if (!mounted) return;
+    _mediaRefreshTick.value++;
+    _formRefreshTick.value++;
   }
 
   Future<void> _boot() async {
@@ -281,16 +297,16 @@ class _HomeScreenState extends State<HomeScreen> {
         refreshSignal: _formRefreshTick,
         saveTrigger: _writeTrigger,
         onOpenSettings: () => setState(() => _index = 3),
-        onSaved: () => _refreshTick.value++,
+        onSaved: () => _mediaRefreshTick.value++,
       ),
       JournalScreen(
         api: api,
-        refreshSignal: _refreshTick,
+        refreshSignal: _mediaRefreshTick,
         gridScale: _journalGridScale,
       ),
       MediaScreen(
         api: api,
-        refreshSignal: _refreshTick,
+        refreshSignal: _mediaRefreshTick,
         gridScale: _gridScale,
         onOpenSettings: () => setState(() => _index = 3),
       ),
@@ -299,6 +315,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onChangeNotesFolder: _chooseNotesFolder,
         onSaved: () {
           _refreshTick.value++;
+          _mediaRefreshTick.value++;
           _formRefreshTick.value++;
         },
         saveTrigger: _saveTrigger,

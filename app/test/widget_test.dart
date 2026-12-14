@@ -15,7 +15,9 @@ import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/form.dart';
 import 'package:diurn/journal.dart';
+import 'package:diurn/immich/connect_dialog.dart';
 import 'package:diurn/immich/immich_store.dart';
+import 'package:diurn/lightbox.dart';
 import 'package:diurn/local/device_media_store.dart';
 import 'package:diurn/local/local_store.dart';
 import 'package:diurn/media_screen.dart';
@@ -45,6 +47,33 @@ class _CachedJournalApi extends Api {
   @override
   Future<List<MediaFile>> mediaDays() async => [];
 
+  @override
+  Future<List<MediaFile>> cachedMediaFiles({String? date}) async => [];
+
+  @override
+  Future<List<MediaFile>> recentMediaFiles() async => [];
+
+}
+
+class _EntryApi extends Api {
+  final files = [
+    _CachedMediaApi.file('2026-01-10'),
+    MediaFile(
+      name: 'second.jpg',
+      path: 'mediastore:second',
+      date: '2026-01-10',
+      type: 'image',
+      hasThumb: true,
+    ),
+  ];
+  _EntryApi() : super(LocalStore('content://notes'));
+
+  @override
+  Future<(List<MediaFile>, String, bool)> mediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (files, 'Device gallery', false);
 }
 
 class _CachedMediaApi extends Api {
@@ -379,6 +408,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.writes, 1);
     expect(find.text('Overwrite existing entry?'), findsNothing);
+  });
+
+  testWidgets('empty Immich form shows validation without framework errors',
+      (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: ImmichConnectDialog(
+        onConnect: (_, _) async => calls++,
+      ),
+    ));
+    await tester.tap(find.text('Connect'));
+    await tester.pump();
+    expect(find.text('Server URL and API key are required'), findsOneWidget);
+    expect(calls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('entry view loads every media item for its date', (tester) async {
+    final api = _EntryApi();
+    await tester.pumpWidget(MaterialApp(
+      home: EntryScreen(
+        api: api,
+        entry: _entry('2026-01-10', 'Note'),
+        media: [api.files.first],
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final strip = tester.widget<MediaStrip>(find.byType(MediaStrip));
+    expect(strip.files.length, 2);
   });
 
   test('local entry template renders date and question variables', () {
