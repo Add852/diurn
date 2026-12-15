@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../api.dart';
+import '../json_codec.dart';
 
 /// Android device-gallery media through MediaStore (photo_manager).
 class DeviceMediaStore {
@@ -84,8 +84,9 @@ class DeviceMediaStore {
       return _onDate(memory, date);
     }
     try {
-      final payload = jsonDecode(await (await _snapshotFile()).readAsString())
-          as Map<String, dynamic>;
+      final payload = await decodeJson(
+        await (await _snapshotFile()).readAsString(),
+      ) as Map<String, dynamic>;
       if (payload['signature'] != signature) return const [];
       final files = (payload['files'] as List)
           .cast<Map<String, dynamic>>()
@@ -104,7 +105,7 @@ class DeviceMediaStore {
     try {
       final file = await _snapshotFile();
       final temp = File('${file.path}.tmp');
-      await temp.writeAsString(jsonEncode({
+      await temp.writeAsString(await encodeJson({
         'signature': signature,
         'files': files.map((file) => file.toJson()).toList(),
       }));

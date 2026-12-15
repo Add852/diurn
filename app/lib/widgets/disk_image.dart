@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -16,10 +17,9 @@ import 'package:photo_manager/photo_manager.dart';
 /// evicts under scroll pressure; Image.network then redownloads the bytes
 /// because dart:io has no HTTP cache. Keeping the bytes on disk turns a
 /// remount after eviction into a local read + decode, not a network trip.
-/// Web is skipped — the browser's HTTP cache (immutable media headers) does
-/// this job there. ponytail: eviction is mtime-based LRU on a size cap, run
-/// on startup and every 32nd write — upgrade to a proper index if the dir
-/// grows big enough for listing to hurt.
+/// Web is skipped — the browser's HTTP cache does this job there.
+/// ponytail: eviction walks the directory at startup and only again after the
+/// size cap is exceeded; upgrade to an index if those walks become visible.
 class MediaBytesCache {
   MediaBytesCache._();
   static final MediaBytesCache instance = MediaBytesCache._();
@@ -68,13 +68,13 @@ class MediaBytesCache {
     final d = await dir;
     if (d == null) return;
     try {
-      await _fileFor(d, url)!.writeAsBytes(bytes, flush: true);
-      if (_totalBytes < 0) {
-        _totalBytes = await _dirSize(d);
-      } else {
+      // Cache durability is not worth an fsync per tile. Startup pruning
+      // initializes accounting; never start a directory walk per write.
+      await _fileFor(d, url)!.writeAsBytes(bytes);
+      if (_totalBytes >= 0) {
         _totalBytes += bytes.length;
+        if (_totalBytes > maxBytes) unawaited(_prune());
       }
-      if (_totalBytes > maxBytes) unawaited(_prune());
     } catch (_) {
       // cache write failures must never break rendering
     }
@@ -95,19 +95,6 @@ class MediaBytesCache {
     } catch (_) {
       return 0;
     }
-  }
-
-  Future<int> _dirSize(Directory d) async {
-    var total = 0;
-    try {
-      await for (final e in d.list()) {
-        if (e is! File) continue;
-        try {
-          total += await e.length();
-        } catch (_) {}
-      }
-    } catch (_) {}
-    return total;
   }
 
   /// Delete oldest files until the dir fits in maxBytes.
@@ -151,6 +138,24 @@ class MediaBytesCache {
 }
 
 final http.Client _client = http.Client();
+const _mediaChannel = MethodChannel('diurn/media');
+
+Future<Uint8List?> _nativeThumbnail(String id) async {
+  if (!Platform.isAndroid) return null;
+  try {
+    return await _mediaChannel.invokeMethod<Uint8List>('thumbnail', {
+      'id': int.tryParse(id) ?? id,
+      'size': 320,
+    });
+  } on PlatformException catch (e) {
+    if (e.code != 'unsupported') {
+      debugPrint('Diurn: native thumbnail fallback for $id: ${e.message}');
+    }
+    return null;
+  } on MissingPluginException {
+    return null;
+  }
+}
 
 /// ImageProvider that serves bytes through [MediaBytesCache].
 /// Drop-in for Image.network's provider; cacheWidth etc. still apply via
@@ -193,15 +198,18 @@ class MediaImageProvider extends ImageProvider<MediaImageProvider> {
     }
     if (bytes == null && key.url.startsWith('mediastore:')) {
       final id = key.url.substring('mediastore:'.length).split('?').first;
-      final asset = await AssetEntity.fromId(id);
-      if (asset == null) throw StateError('Media no longer exists: $id');
-      final thumb = Uri.parse(key.url).queryParameters['thumb'] == '1';
-      bytes = thumb
-          ? await asset.thumbnailDataWithSize(
-              const ThumbnailSize.square(480),
-              quality: 85,
-            )
-          : await asset.originBytes;
+      final thumb = Uri.parse(key.url).queryParameters.containsKey('thumb');
+      if (thumb) bytes = await _nativeThumbnail(id);
+      if (bytes == null) {
+        final asset = await AssetEntity.fromId(id);
+        if (asset == null) throw StateError('Media no longer exists: $id');
+        bytes = thumb
+            ? await asset.thumbnailDataWithSize(
+                const ThumbnailSize.square(320),
+                quality: 80,
+              )
+            : await asset.originBytes;
+      }
       if (bytes == null) throw StateError('Could not read media: $id');
       // Cache generated thumbnails; originals already live on this device,
       // so duplicating them in the cache would only waste storage.

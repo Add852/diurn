@@ -167,7 +167,7 @@ class Api {
     if (path.startsWith('immich:') && immich != null) {
       return immich!.thumbnailUrl(path);
     }
-    return '$path?thumb=1';
+    return '$path?thumb=320';
   }
 
   Map<String, String> mediaHeaders(String url) =>

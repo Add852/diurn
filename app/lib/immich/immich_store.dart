@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import '../api.dart';
+import '../json_codec.dart';
 
 /// Direct Immich API source. Credentials live in Android Keystore-backed
 /// secure storage and never appear in media URLs or configuration exports.
@@ -91,7 +92,7 @@ class ImmichStore {
     if (response.statusCode >= 400) {
       throw ApiException('Immich HTTP ${response.statusCode}: ${response.body}');
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return await decodeJson(response.body) as Map<String, dynamic>;
   }
 
   Future<void> validate() async {

@@ -9,6 +9,7 @@ import 'format.dart';
 import 'lightbox.dart';
 import 'obsidian.dart';
 import 'widgets/loading_image.dart';
+import 'widgets/app_scrollbar.dart';
 import 'widgets/sticky_header.dart';
 
 /// Shadow for text sitting on photo backgrounds (journal cards, media tiles).
@@ -385,9 +386,7 @@ class _JournalScreenState extends State<JournalScreen> {
   Widget build(BuildContext context) {
     return PrimaryScrollController(
       controller: _scrollController,
-      child: Scrollbar(
-        thumbVisibility: true,
-        interactive: true,
+      child: AppScrollbar(
         child: RefreshIndicator(
       onRefresh: () async => _reload(),
       child: FutureBuilder<(List<Entry>, Map<String, List<MediaFile>>, bool)>(

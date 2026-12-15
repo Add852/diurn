@@ -15,6 +15,7 @@ import 'package:diurn/api.dart';
 import 'package:diurn/format.dart';
 import 'package:diurn/form.dart';
 import 'package:diurn/journal.dart';
+import 'package:diurn/json_codec.dart';
 import 'package:diurn/immich/connect_dialog.dart';
 import 'package:diurn/immich/immich_store.dart';
 import 'package:diurn/lightbox.dart';
@@ -333,6 +334,11 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(tester.widget<Scrollbar>(find.byType(Scrollbar)).interactive, isTrue);
+    final scrollbarTheme = tester.widget<ScrollbarTheme>(
+      find.byType(ScrollbarTheme),
+    );
+    expect(scrollbarTheme.data.thickness?.resolve({WidgetState.dragged}), 16);
+    expect(scrollbarTheme.data.thickness?.resolve(<WidgetState>{}), 10);
 
     api.freshMedia.complete((
       [_CachedMediaApi.file('2026-02-10')],
@@ -662,11 +668,22 @@ void main() {
     expect(merged.any((file) => file.path == 'immich:1'), isFalse);
   });
 
+  test('large media JSON decodes through the background codec', () async {
+    final text = jsonEncode({
+      'files': List.generate(12000, (i) => {'id': i, 'name': 'photo-$i.jpg'}),
+    });
+    expect(text.length, greaterThan(256 * 1024));
+    final decoded = await decodeJson(text) as Map<String, dynamic>;
+    expect((decoded['files'] as List).length, 12000);
+  });
+
   test('media classification', () {
     expect(isVideo('/x/clip.MP4'), isTrue);
     expect(isImage('/x/pic.PNG'), isTrue);
     expect(isMedia('/x/notes.txt'), isFalse);
     expect(isMedia('/x/noext'), isFalse);
+    expect(Api(LocalStore('content://notes')).thumbUrl('mediastore:1'),
+        'mediastore:1?thumb=320');
   });
 
   test('frontmatter split (port of frontmatter.ts)', () {

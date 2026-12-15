@@ -6,6 +6,7 @@ import 'format.dart';
 import 'journal.dart';
 import 'lightbox.dart';
 import 'widgets/loading_image.dart';
+import 'widgets/app_scrollbar.dart';
 import 'widgets/sticky_header.dart';
 
 /// Media tab: MediaStore assets grouped by capture day, newest first.
@@ -143,9 +144,7 @@ class _MediaScreenState extends State<MediaScreen> {
   Widget build(BuildContext context) {
     return PrimaryScrollController(
       controller: _scrollController,
-      child: Scrollbar(
-        thumbVisibility: true,
-        interactive: true,
+      child: AppScrollbar(
         child: RefreshIndicator(
       onRefresh: () async => _reload(refresh: true),
       child: FutureBuilder<(List<MediaFile>, String, bool, List<String>)>(

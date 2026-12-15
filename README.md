@@ -21,8 +21,10 @@ remote-note mode.
   starts, and all tabs share one fresh library scan. Native MediaStore change
   notifications invalidate stale results automatically. Local media publishes
   before Immich merging, so a slow server cannot delay device thumbnails.
-  Native thumbnails are cached in app-private device storage; video playback
-  URIs resolve on demand. Original media is never copied into that cache.
+  Android 10+ uses bounded native MediaStore thumbnails for images and videos,
+  with Photo Manager fallback on older versions. Thumbnails use 320px decodes,
+  static placeholders, and app-private byte caching; video playback URIs resolve
+  on demand. Original media is never copied into that cache.
 
 ### Remote libraries
 
@@ -43,7 +45,8 @@ other. No Diurn backend is involved.
 - `LocalStore` owns SAF notes, app-local configuration, and journal snapshots.
 - `DeviceMediaStore` owns MediaStore queries, album selection, media snapshots,
   and scan sharing. `ImmichStore` is an optional direct API source with secure
-  credentials and short-lived shared metadata caching. Thumbnail bytes have a
+  credentials and short-lived shared metadata caching. Large Immich responses
+  and media snapshots use background JSON isolates. Thumbnail bytes have a
   separate device-cache lifecycle.
 - Screens keep previous content during refreshes. SAF and MediaStore remain the
   sources of truth; every cache is disposable and validated by folder or media
@@ -57,8 +60,8 @@ other. No Diurn backend is involved.
   draggable scrollbar, adjustable card size, editing, deletion, progressive
   media covers, and a complete per-day media strip inside each entry.
 - **Media:** selectable local albums, optional Immich assets, local-first
-  deduplication, day grouping, adjustable tile size, cached thumbnails, image
-  lightbox, and authenticated video playback.
+  deduplication, day grouping, adjustable tile size, draggable scrollbar,
+  native image/video thumbnails, image lightbox, and authenticated playback.
 - **Obsidian:** Today and entry views offer Open in Obsidian, and entry
   `[[note]]` / `[[note|alias]]` wikilinks are tappable. Standard
   `ObsidianVaults/<vault>/…` layouts generate vault-relative URIs; other

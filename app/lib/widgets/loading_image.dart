@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'disk_image.dart';
 
-/// Network image with a loading placeholder: muted background + spinner
-/// until the first frame arrives, then a quick fade-in. Bytes go through
-/// the disk cache (MediaBytesCache) so remounts after memory eviction are
-/// local reads, not network refetches.
+/// Image with a static loading placeholder. Bytes go through the disk cache
+/// so remounts after memory eviction do not refetch or regenerate thumbnails.
+/// No perpetual shimmer: dozens of animating placeholders make grids drop frames.
 class LoadingImage extends StatefulWidget {
   final String url;
   final BoxFit fit;
@@ -35,7 +34,8 @@ class _LoadingImageState extends State<LoadingImage> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (!_loaded && !_failed) const _Shimmer(),
+        if (!_loaded && !_failed)
+          ColoredBox(color: Theme.of(context).colorScheme.surfaceContainerHighest),
         if (_failed)
           Center(
             child: widget.errorWidget ??
@@ -49,6 +49,7 @@ class _LoadingImageState extends State<LoadingImage> {
               image: MediaImageProvider(widget.url, headers: widget.headers),
               gaplessPlayback: true,
               fit: widget.fit,
+              filterQuality: FilterQuality.low,
               frameBuilder: (context, child, frame, wasSynchronous) {
                 final done = wasSynchronous || frame != null;
                 if (done != _loaded) {
@@ -56,13 +57,10 @@ class _LoadingImageState extends State<LoadingImage> {
                     if (mounted) setState(() => _loaded = done);
                   });
                 }
-                return AnimatedOpacity(
-                  opacity: done ? 1 : 0,
-                  duration: const Duration(milliseconds: 250),
-                  child: child,
-                );
+                return child;
               },
-              errorBuilder: (_, _, _) {
+              errorBuilder: (_, error, _) {
+                debugPrint('Diurn: thumbnail failed ${widget.url}: $error');
                 if (!_failed) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted) setState(() => _failed = true);
