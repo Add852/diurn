@@ -53,6 +53,11 @@ class _CachedJournalApi extends Api {
   @override
   Future<List<MediaFile>> recentMediaFiles() async => [];
 
+  @override
+  Future<List<MediaFile>> localRecentMediaFiles() async => [];
+
+  @override
+  Future<List<MediaFile>> localMediaDays() async => [];
 }
 
 class _EntryApi extends Api {
@@ -70,6 +75,13 @@ class _EntryApi extends Api {
 
   @override
   Future<(List<MediaFile>, String, bool)> mediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (files, 'Device gallery', false);
+
+  @override
+  Future<(List<MediaFile>, String, bool)> localMediaFiles({
     bool refresh = false,
     String? date,
   }) async =>
@@ -98,11 +110,21 @@ class _CachedMediaApi extends Api {
   Future<List<MediaFile>> recentMediaFiles() async => [file('2026-01-10')];
 
   @override
+  Future<List<MediaFile>> localRecentMediaFiles() async => [file('2026-01-10')];
+
+  @override
   Future<(List<MediaFile>, String, bool)> mediaFiles({
     bool refresh = false,
     String? date,
   }) =>
       freshMedia.future;
+
+  @override
+  Future<(List<MediaFile>, String, bool)> localMediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      ([file('2026-01-10')], 'Device gallery', false);
 
   @override
   Future<List<String>> entryDates() async => [];
@@ -126,6 +148,13 @@ class _FormApi extends Api {
 
   @override
   Future<(List<MediaFile>, String, bool)> mediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (<MediaFile>[], 'Device gallery', false);
+
+  @override
+  Future<(List<MediaFile>, String, bool)> localMediaFiles({
     bool refresh = false,
     String? date,
   }) async =>
@@ -254,6 +283,7 @@ void main() {
     expect(find.text('January 2026'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(tester.widget<Scrollbar>(find.byType(Scrollbar)).interactive, isTrue);
 
     api.freshEntries.complete([_entry('2026-02-10', 'Fresh note')]);
     await tester.pumpAndSettle();
@@ -302,6 +332,7 @@ void main() {
     expect(find.text('Saturday, 10 January'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(tester.widget<Scrollbar>(find.byType(Scrollbar)).interactive, isTrue);
 
     api.freshMedia.complete((
       [_CachedMediaApi.file('2026-02-10')],

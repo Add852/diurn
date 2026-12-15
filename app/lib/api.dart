@@ -188,6 +188,14 @@ class Api {
   void invalidateDeviceMedia() => _device.invalidate();
   Future<List<MediaFile>> cachedMediaFiles({String? date}) =>
       _device.cachedFiles(date: date);
+  Future<List<MediaFile>> localRecentMediaFiles() => _device.recentFiles();
+  Future<List<MediaFile>> localMediaDays() => _device.days();
+  Future<(List<MediaFile>, String, bool)> localMediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (await _device.files(refresh: refresh, date: date), 'Device gallery', false);
+
   Future<List<MediaFile>> recentMediaFiles() async {
     final source = immich;
     var files = <MediaFile>[];
@@ -212,6 +220,7 @@ class Api {
     }
     return files;
   }
+
   Future<List<Entry>> cachedEntries() => local.cachedEntries();
   Future<List<Entry>> entries({String? year, String? month, String? date}) =>
       local.entries(year: year, month: month, date: date);

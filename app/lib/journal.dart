@@ -84,6 +84,7 @@ class JournalScreen extends StatefulWidget {
 
 class _JournalScreenState extends State<JournalScreen> {
   late Future<(List<Entry>, Map<String, List<MediaFile>>, bool)> _future;
+  final _scrollController = ScrollController();
   bool _refreshingNotes = false;
 
   // search/filter — client-side over the already-loaded entries
@@ -170,16 +171,19 @@ class _JournalScreenState extends State<JournalScreen> {
 
   /// Covers use the same progressive metadata and thumbnail cache as Media.
   Future<void> _reloadCovers() async {
+    var completed = false;
     final full = widget.api.mediaDays();
-    full.then<void>((_) {}, onError: (_) {});
+    full.then<void>((_) => completed = true, onError: (_) {});
     try {
       final cached = await widget.api.cachedMediaFiles();
-      if (cached.isNotEmpty) _publishCovers(cached);
+      if (!completed && cached.isNotEmpty) _publishCovers(cached);
       try {
-        final recent = await widget.api.recentMediaFiles();
-        if (recent.isNotEmpty) _publishCovers(recent);
+        final recent = await widget.api.localRecentMediaFiles();
+        if (!completed && recent.isNotEmpty) _publishCovers(recent);
+        final local = await widget.api.localMediaDays();
+        if (!completed && local.isNotEmpty) _publishCovers(local);
       } catch (_) {
-        // The complete request below may still succeed.
+        // The merged request may still succeed for Immich-only libraries.
       }
       _publishCovers(await full);
     } catch (e) {
@@ -193,6 +197,7 @@ class _JournalScreenState extends State<JournalScreen> {
     widget.refreshSignal?.removeListener(_reload);
     widget.gridScale?.removeListener(_onScale);
     _search.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -370,21 +375,38 @@ class _JournalScreenState extends State<JournalScreen> {
     );
   }
 
+  Widget _stateScroll(Widget child) => CustomScrollView(
+        primary: true,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [SliverFillRemaining(hasScrollBody: false, child: child)],
+      );
+
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
+    return PrimaryScrollController(
+      controller: _scrollController,
+      child: Scrollbar(
+        thumbVisibility: true,
+        interactive: true,
+        child: RefreshIndicator(
       onRefresh: () async => _reload(),
       child: FutureBuilder<(List<Entry>, Map<String, List<MediaFile>>, bool)>(
         future: _future,
         builder: (context, snap) {
           final data = _last ?? snap.data;
           if (data == null) {
-            if (snap.hasError) return Center(child: Text('${snap.error}'));
-            return const Center(child: CircularProgressIndicator());
+            if (snap.hasError) {
+              return _stateScroll(Center(child: Text('${snap.error}')));
+            }
+            return _stateScroll(
+              const Center(child: CircularProgressIndicator()),
+            );
           }
           _last = data;
           final (entries, mediaByDate, scanning) = data;
-        if (entries.isEmpty) return const Center(child: Text('No entries yet'));
+        if (entries.isEmpty) {
+          return _stateScroll(const Center(child: Text('No entries yet')));
+        }
         final (filtered, keyValues) = _filtered(entries);
         _lastKeyValues = keyValues;
         // group by month, preserve API order (date DESC)
@@ -393,6 +415,7 @@ class _JournalScreenState extends State<JournalScreen> {
           (groups.putIfAbsent(e.date.substring(0, 7), () => [])).add(e);
         }
         return CustomScrollView(
+          primary: true,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             if (scanning || _refreshingNotes)
@@ -483,6 +506,8 @@ class _JournalScreenState extends State<JournalScreen> {
           ],
         );
         },
+      ),
+        ),
       ),
     );
   }
@@ -760,9 +785,18 @@ class _EntryScreenState extends State<EntryScreen> {
   }
 
   Future<void> _loadDayMedia() async {
+    var completed = false;
+    final full = widget.api.mediaFiles(date: widget.entry.date);
+    full.then<void>((_) => completed = true, onError: (_) {});
     try {
-      final (files, _, _) =
-          await widget.api.mediaFiles(date: widget.entry.date);
+      final (local, _, _) =
+          await widget.api.localMediaFiles(date: widget.entry.date);
+      if (!completed && mounted) setState(() => _media = local);
+    } catch (_) {
+      // Immich-only libraries are handled by the merged request.
+    }
+    try {
+      final (files, _, _) = await full;
       if (mounted) setState(() => _media = files);
     } catch (e) {
       debugPrint('Diurn: could not load entry media: $e');

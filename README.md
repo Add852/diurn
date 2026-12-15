@@ -19,9 +19,10 @@ remote-note mode.
   media selects albums; a fresh configuration selects every album. A recent-
   items pass paints cold starts quickly, complete metadata snapshots paint warm
   starts, and all tabs share one fresh library scan. Native MediaStore change
-  notifications invalidate stale results automatically. Native thumbnails are
-  cached in app-private device storage; video playback URIs resolve on demand.
-  Original media is never copied into that cache.
+  notifications invalidate stale results automatically. Local media publishes
+  before Immich merging, so a slow server cannot delay device thumbnails.
+  Native thumbnails are cached in app-private device storage; video playback
+  URIs resolve on demand. Original media is never copied into that cache.
 
 ### Remote libraries
 
@@ -53,8 +54,8 @@ other. No Diurn backend is involved.
 - **Today:** offset-adjusted local date, date picker with entry markers,
   overwrite protection, per-day media, and immediate journal updates after save.
 - **Journal:** cached startup, search, exact frontmatter filters, month groups,
-  adjustable card size, editing, deletion, progressive media covers, and a
-  complete per-day media strip inside each entry.
+  draggable scrollbar, adjustable card size, editing, deletion, progressive
+  media covers, and a complete per-day media strip inside each entry.
 - **Media:** selectable local albums, optional Immich assets, local-first
   deduplication, day grouping, adjustable tile size, cached thumbnails, image
   lightbox, and authenticated video playback.

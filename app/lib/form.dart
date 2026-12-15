@@ -98,8 +98,19 @@ class _FormScreenState extends State<FormScreen> {
   /// day, not one cover per day and not the whole library.
   Future<void> _loadDayMedia(String date) async {
     _mediaRequest = date;
+    var completed = false;
+    final full = widget.api.mediaFiles(date: date);
+    full.then<void>((_) => completed = true, onError: (_) {});
     try {
-      final (files, _, _) = await widget.api.mediaFiles(date: date);
+      final (local, _, _) = await widget.api.localMediaFiles(date: date);
+      if (!completed && mounted && _mediaRequest == date) {
+        setState(() => _dayMedia = local);
+      }
+    } catch (_) {
+      // Immich-only libraries are handled by the merged request.
+    }
+    try {
+      final (files, _, _) = await full;
       if (!mounted || _mediaRequest != date) return;
       setState(() => _dayMedia = files);
     } catch (_) {

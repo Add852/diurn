@@ -30,6 +30,7 @@ class MediaScreen extends StatefulWidget {
 
 class _MediaScreenState extends State<MediaScreen> {
   late Future<(List<MediaFile>, String, bool, List<String>)> _files;
+  final _scrollController = ScrollController();
 
   /// last completed load — reloads keep existing tiles visible
   (List<MediaFile>, String, bool, List<String>)? _lastData;
@@ -56,6 +57,7 @@ class _MediaScreenState extends State<MediaScreen> {
   void dispose() {
     widget.refreshSignal?.removeListener(_reload);
     widget.gridScale?.removeListener(_onScale);
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -63,28 +65,40 @@ class _MediaScreenState extends State<MediaScreen> {
     bool refresh = false,
     bool useCache = false,
   }) async {
-    if (useCache) {
-      final cached = await widget.api.cachedMediaFiles();
-      // Cold start: a bounded recent-items pass avoids waiting for the full
-      // library. Warm start: the last complete snapshot paints immediately.
-      final preview = cached.isNotEmpty
-          ? cached
-          : await widget.api.recentMediaFiles();
-      if (preview.isNotEmpty && mounted) {
-        _lastData = (
-          preview,
-          'Device gallery',
-          true,
-          _lastData?.$4 ?? const <String>[],
-        );
-        setState(() {});
-      }
-    }
-    // MediaStore metadata and SAF entry dates load independently of thumbnails.
-    final results = await Future.wait([
+    var completed = false;
+    final full = Future.wait([
       widget.api.mediaFiles(refresh: refresh),
       widget.api.entryDates(),
     ]);
+    full.then<void>((_) => completed = true, onError: (_) {});
+
+    void publishPreview(List<MediaFile> files) {
+      if (completed || !mounted || files.isEmpty) return;
+      _lastData = (
+        files,
+        'Device gallery',
+        true,
+        _lastData?.$4 ?? const <String>[],
+      );
+      setState(() {});
+    }
+
+    try {
+      if (useCache) {
+        final cached = await widget.api.cachedMediaFiles();
+        publishPreview(cached);
+        if (cached.isEmpty) {
+          publishPreview(await widget.api.localRecentMediaFiles());
+        }
+      }
+      // Immich may be slow or offline. Paint the complete device library
+      // first; the shared scan also feeds the merged request above.
+      final (local, _, _) = await widget.api.localMediaFiles(refresh: refresh);
+      publishPreview(local);
+    } catch (_) {
+      // Immich-only libraries and permission failures are handled by full.
+    }
+    final results = await full;
     final (files, folder, scanning) = results[0] as (List<MediaFile>, String, bool);
     final dates = results[1] as List<String>;
     return (files, folder, scanning, dates);
@@ -119,9 +133,20 @@ class _MediaScreenState extends State<MediaScreen> {
     }
   }
 
+  Widget _stateScroll(Widget child) => CustomScrollView(
+        primary: true,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [SliverFillRemaining(hasScrollBody: false, child: child)],
+      );
+
   @override
   Widget build(BuildContext context) {
-    return RefreshIndicator(
+    return PrimaryScrollController(
+      controller: _scrollController,
+      child: Scrollbar(
+        thumbVisibility: true,
+        interactive: true,
+        child: RefreshIndicator(
       onRefresh: () async => _reload(refresh: true),
       child: FutureBuilder<(List<MediaFile>, String, bool, List<String>)>(
         future: _files,
@@ -129,12 +154,18 @@ class _MediaScreenState extends State<MediaScreen> {
           final data = snap.data ?? _lastData;
           if (data == null) {
             if (snap.hasError) {
-              return ListView(children: [
-                const SizedBox(height: 80),
-                Center(child: Text('${snap.error}')),
-              ]);
+              return ListView(
+                primary: true,
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: [
+                  const SizedBox(height: 80),
+                  Center(child: Text('${snap.error}')),
+                ],
+              );
             }
-            return const Center(child: CircularProgressIndicator());
+            return _stateScroll(
+              const Center(child: CircularProgressIndicator()),
+            );
           }
           _lastData = data;
           final (files, folder, scanning, entryDates) = data;
@@ -146,6 +177,8 @@ class _MediaScreenState extends State<MediaScreen> {
                     ? 'Scanning media library — first results appear here'
                     : 'No media found in the selected albums\n\nPull down to refresh or change albums in Settings';
             return ListView(
+              primary: true,
+              physics: const AlwaysScrollableScrollPhysics(),
               children: [
                 const SizedBox(height: 120),
                 Center(
@@ -184,6 +217,8 @@ class _MediaScreenState extends State<MediaScreen> {
         }
         final groups = _groups;
         return CustomScrollView(
+          primary: true,
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             if (scanning && !snap.hasError)
               const SliverToBoxAdapter(
@@ -315,6 +350,8 @@ class _MediaScreenState extends State<MediaScreen> {
           ],
         );
       },
+      ),
+        ),
       ),
     );
   }
