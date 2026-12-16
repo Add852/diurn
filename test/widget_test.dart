@@ -132,6 +132,43 @@ class _CachedMediaApi extends Api {
   Future<List<String>> entryDates() async => [];
 }
 
+class _LargeMediaApi extends Api {
+  final files = [
+    for (var i = 0; i < 5000; i++)
+      MediaFile(
+        name: 'photo-$i.jpg',
+        path: 'mediastore:$i',
+        date: '2026-01-10',
+        type: 'image',
+        hasThumb: true,
+      ),
+  ];
+  _LargeMediaApi() : super(LocalStore('content://notes'));
+
+  @override
+  Future<List<MediaFile>> cachedMediaFiles({String? date}) async => [];
+
+  @override
+  Future<List<MediaFile>> localRecentMediaFiles() async => [];
+
+  @override
+  Future<(List<MediaFile>, String, bool)> localMediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (files, 'Device gallery', false);
+
+  @override
+  Future<(List<MediaFile>, String, bool)> mediaFiles({
+    bool refresh = false,
+    String? date,
+  }) async =>
+      (files, 'Device + Immich', false);
+
+  @override
+  Future<List<String>> entryDates() async => [];
+}
+
 class _FormApi extends Api {
   final dates = <String>{'2026-01-10'};
   int entryDateReads = 0;
@@ -369,6 +406,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('No media found in the selected albums\n\n'
         'Pull down to refresh or change albums in Settings'), findsOneWidget);
+  });
+
+  testWidgets('large merged libraries render in bounded batches',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MediaScreen(api: _LargeMediaApi())),
+    ));
+    await tester.pump();
+    await tester.pump();
+    int renderedCount() => tester
+        .widgetList<SliverGrid>(find.byType(SliverGrid))
+        .fold(0, (sum, grid) =>
+            sum + (grid.delegate as SliverChildBuilderDelegate).childCount!);
+    expect(renderedCount(), 500);
+
+    final context = tester.element(find.byType(CustomScrollView));
+    final controller = PrimaryScrollController.of(context);
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump();
+    expect(renderedCount(), 1000);
   });
 
   test('local media config persists selected albums', () async {

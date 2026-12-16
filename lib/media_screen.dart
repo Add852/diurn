@@ -32,6 +32,8 @@ class MediaScreen extends StatefulWidget {
 class _MediaScreenState extends State<MediaScreen> {
   late Future<(List<MediaFile>, String, bool, List<String>)> _files;
   final _scrollController = ScrollController();
+  static const _renderBatch = 500;
+  int _visibleCount = _renderBatch;
 
   /// last completed load — reloads keep existing tiles visible
   (List<MediaFile>, String, bool, List<String>)? _lastData;
@@ -39,10 +41,12 @@ class _MediaScreenState extends State<MediaScreen> {
   /// day grouping depends only on the file list, not on rebuilds
   List<MediaFile>? _groupSource;
   Map<String, List<int>> _groups = {};
+  int _groupCount = 0;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_extendVisible);
     _files = _load(useCache: true);
     widget.refreshSignal?.addListener(_reload);
     widget.gridScale?.addListener(_onScale);
@@ -52,12 +56,23 @@ class _MediaScreenState extends State<MediaScreen> {
     if (mounted) setState(() {});
   }
 
+  void _extendVisible() {
+    if (!_scrollController.hasClients ||
+        _scrollController.position.extentAfter > 1500) {
+      return;
+    }
+    final total = _lastData?.$1.length ?? 0;
+    if (_visibleCount >= total || !mounted) return;
+    setState(() => _visibleCount += _renderBatch);
+  }
+
   int get _scale => widget.gridScale?.value ?? 100;
 
   @override
   void dispose() {
     widget.refreshSignal?.removeListener(_reload);
     widget.gridScale?.removeListener(_onScale);
+    _scrollController.removeListener(_extendVisible);
     _scrollController.dispose();
     super.dispose();
   }
@@ -205,12 +220,17 @@ class _MediaScreenState extends State<MediaScreen> {
               ],
             );
           }
-        // group by day, keep API order (newest day first) — cached across
-        // rebuilds instead of regrouping the whole library on every one
-        if (!identical(files, _groupSource)) {
+        // Keep rendering bounded after a large Immich library arrives. The
+        // complete list remains available to the viewer; only grid layout is
+        // paginated, in the same spirit as Immich's segmented timeline.
+        final visibleCount = files.length < _visibleCount
+            ? files.length
+            : _visibleCount;
+        if (!identical(files, _groupSource) || _groupCount != visibleCount) {
           _groupSource = files;
+          _groupCount = visibleCount;
           _groups = <String, List<int>>{};
-          for (var i = 0; i < files.length; i++) {
+          for (var i = 0; i < visibleCount; i++) {
             (_groups.putIfAbsent(files[i].date ?? 'Undated', () => [])).add(i);
           }
         }
