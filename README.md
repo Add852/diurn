@@ -50,10 +50,11 @@ Either source can fail without blocking the other. No Diurn backend is involved.
   and media snapshots use background JSON isolates; large local/Immich merges
   and sorts also run off the UI isolate. Thumbnail bytes have a separate
   device-cache lifecycle.
-- Screens keep previous content during refreshes. Leaving Settings without a
-  save does not rescan other tabs. SAF and MediaStore remain the sources of
-  truth; every cache is disposable and validated by folder or media
-  configuration.
+- Screens keep previous content during refreshes. Hidden tabs retain state
+  offstage without laying out or painting their grids; navigation does not
+  crossfade two media grids. Leaving Settings without a save does not rescan
+  other tabs. SAF and MediaStore remain the sources of truth; every cache is
+  disposable and validated by folder or media configuration.
 
 ## Features
 

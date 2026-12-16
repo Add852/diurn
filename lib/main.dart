@@ -122,9 +122,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Settings form has unsaved changes — ask before navigating away.
   final ValueNotifier<bool> _settingsDirty = ValueNotifier(false);
 
-  /// Tab widgets are created once per connection. Rebuilding the IndexedStack
-  /// with fresh child widgets rebuilt every offstage tab on every tap —
-  /// including all journal parsing, media grouping, and the settings form.
+  /// Tab widgets are created once per connection. Offstage preserves their
+  /// state without laying out or painting hidden media grids.
   Api? _pagesApi;
   List<Widget>? _pages;
 
@@ -377,10 +376,8 @@ class _HomeScreenState extends State<HomeScreen> {
           fit: StackFit.expand,
           children: [
             for (final (i, page) in _pagesFor(api).indexed)
-              AnimatedOpacity(
-                opacity: i == _index ? 1 : 0,
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOut,
+              Offstage(
+                offstage: i != _index,
                 child: IgnorePointer(
                   ignoring: i != _index,
                   child: ExcludeSemantics(
