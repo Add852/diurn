@@ -340,7 +340,14 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.book_outlined, size: 56),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Image.asset(
+                      'assets/diurn_logo.png',
+                      width: 96,
+                      height: 96,
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   Text('Diurn',
                       style: Theme.of(context).textTheme.headlineMedium),
@@ -468,14 +475,23 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final color = selected ? cs.primary : cs.onSurface.withValues(alpha: 0.45);
-    return InkWell(
+    return InkResponse(
       onTap: onTap,
+      radius: 40,
+      highlightShape: BoxShape.circle,
+      splashColor: cs.primary.withValues(alpha: 0.16),
+      highlightColor: cs.primary.withValues(alpha: 0.08),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 22),
+            AnimatedScale(
+              scale: selected ? 1.08 : 1,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              child: Icon(icon, color: color, size: 22),
+            ),
             const SizedBox(height: 2),
             Text(label, style: TextStyle(fontSize: 10, color: color)),
           ],

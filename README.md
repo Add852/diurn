@@ -90,5 +90,20 @@ flutter build apk --release
 
 The application code is under `lib/`; Android host integration is under
 `android/`. The former Rust server and connection UI were removed; they remain
-available in Git history for recovering old hosted data. Updating the app does not delete or modify a previously running server or
-its files. Copy any notes you want to keep into the selected local SAF folder.
+available in Git history for recovering old hosted data. Updating the app does
+not delete or modify a previously running server or its files. Copy any notes
+you want to keep into the selected local SAF folder.
+
+## Android packaging
+
+The launcher uses adaptive and legacy icons generated from `assets/diurn_logo.png`.
+The same mark appears on the splash and first-run screens. Scrollbar thumbs stay
+hidden until scrolling, and navigation actions use circular ink feedback.
+
+```sh
+flutter build appbundle --release
+```
+
+Before Play Store submission, replace the debug signing configuration in
+`android/app/build.gradle.kts` with an upload keystore kept outside Git. The
+debug-signed release bundle is suitable for local testing, not store upload.

@@ -372,7 +372,10 @@ void main() {
     expect(find.text('Saturday, 10 January'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    expect(tester.widget<Scrollbar>(find.byType(Scrollbar)).interactive, isTrue);
+    final scrollbar = tester.widget<Scrollbar>(find.byType(Scrollbar));
+    expect(scrollbar.interactive, isTrue);
+    expect(scrollbar.thumbVisibility, isFalse);
+    expect(scrollbar.trackVisibility, isFalse);
     final scrollbarTheme = tester.widget<ScrollbarTheme>(
       find.byType(ScrollbarTheme),
     );

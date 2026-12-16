@@ -18,13 +18,10 @@ class AppScrollbar extends StatelessWidget {
               ? colors.primary
               : colors.onSurface.withValues(alpha: 0.45),
         ),
-        trackColor: WidgetStatePropertyAll(
-          colors.onSurface.withValues(alpha: 0.08),
-        ),
       ),
       child: Scrollbar(
-        thumbVisibility: true,
-        trackVisibility: true,
+        thumbVisibility: false,
+        trackVisibility: false,
         interactive: true,
         radius: const Radius.circular(8),
         child: child,
