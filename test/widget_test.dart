@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
@@ -408,27 +409,42 @@ void main() {
         'Pull down to refresh or change albums in Settings'), findsOneWidget);
   });
 
-  testWidgets('large merged libraries use one virtualized fixed-extent list',
+  testWidgets('large libraries stay virtualized with inline day separators',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: MediaScreen(api: _LargeMediaApi())),
     ));
     await tester.pump();
     await tester.pump();
-    final list = tester.widget<SliverFixedExtentList>(
-      find.byType(SliverFixedExtentList),
+    final list = tester.widget<SliverVariedExtentList>(
+      find.byType(SliverVariedExtentList),
     );
-    expect((list.delegate as SliverChildBuilderDelegate).childCount, 1000);
+    expect((list.delegate as SliverChildBuilderDelegate).childCount, 1001);
     expect(find.byType(SliverGrid), findsNothing);
     expect(find.text('Saturday, 10 January'), findsOneWidget);
 
     final context = tester.element(find.byType(CustomScrollView));
     final controller = PrimaryScrollController.of(context);
+    final rowExtent = list.itemExtentBuilder(
+      1,
+      const SliverLayoutDimensions(
+        scrollOffset: 0,
+        precedingScrollExtent: 0,
+        viewportMainAxisExtent: 600,
+        crossAxisExtent: 768,
+      ),
+    )!;
+    controller.jumpTo(500 * rowExtent);
+    await tester.pump();
+    await tester.pump();
+    // Pinned current-day title plus the inline separator between the days.
+    expect(find.text('Friday, 9 January'), findsNWidgets(2));
+
     controller.jumpTo(controller.position.maxScrollExtent);
     await tester.pump();
     await tester.pump();
     expect(find.text('Friday, 9 January'), findsOneWidget);
-    expect(find.byType(SliverFixedExtentList), findsOneWidget);
+    expect(find.byType(SliverVariedExtentList), findsOneWidget);
   });
 
   test('local media config persists selected albums', () async {

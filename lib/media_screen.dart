@@ -60,8 +60,19 @@ class _MediaScreenState extends State<MediaScreen> {
     if (_rows.isEmpty || _tileExtent <= 0) return 0;
     final offset =
         _scrollController.hasClients ? _scrollController.offset : 0.0;
-    final index = offset < 0 ? 0 : (offset / (_tileExtent + 8)).floor();
-    return index.clamp(0, _rows.length - 1).toInt();
+    var low = 0;
+    var high = _rows.length - 1;
+    var result = 0;
+    while (low <= high) {
+      final middle = (low + high) >> 1;
+      if (_rows[middle].offset <= offset) {
+        result = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return result;
   }
 
   void _updateVisibleDay() {
@@ -77,6 +88,7 @@ class _MediaScreenState extends State<MediaScreen> {
       return;
     }
     final rows = <_MediaRow>[];
+    var offset = 0.0;
     var index = 0;
     while (index < files.length) {
       final day = files[index].date ?? 'Undated';
@@ -85,9 +97,14 @@ class _MediaScreenState extends State<MediaScreen> {
           (files[dayEnd].date ?? 'Undated') == day) {
         dayEnd++;
       }
+      if (rows.isNotEmpty) {
+        rows.add(_MediaRow.separator(day, offset));
+        offset += 40;
+      }
       while (index < dayEnd) {
         final end = index + columns < dayEnd ? index + columns : dayEnd;
-        rows.add(_MediaRow(day, index, end));
+        rows.add(_MediaRow(day, index, end, offset));
+        offset += tileExtent + 8;
         index = end;
       }
     }
@@ -376,11 +393,31 @@ class _MediaScreenState extends State<MediaScreen> {
                 ),
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverFixedExtentList.builder(
+                  sliver: SliverVariedExtentList.builder(
                     itemCount: _rows.length,
-                    itemExtent: tileExtent + 8,
+                    itemExtentBuilder: (index, _) =>
+                        _rows[index].isSeparator ? 40 : tileExtent + 8,
                     itemBuilder: (context, rowIndex) {
                       final row = _rows[rowIndex];
+                      if (row.isSeparator) {
+                        return Row(
+                          children: [
+                            Text(
+                              dayTitle(row.day),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface
+                                    .withValues(alpha: 0.65),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            const Expanded(child: Divider(height: 1)),
+                          ],
+                        );
+                      }
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Row(
@@ -422,5 +459,12 @@ class _MediaRow {
   final String day;
   final int start;
   final int end;
-  const _MediaRow(this.day, this.start, this.end);
+  final double offset;
+  final bool isSeparator;
+  const _MediaRow(this.day, this.start, this.end, this.offset)
+      : isSeparator = false;
+  const _MediaRow.separator(this.day, this.offset)
+      : start = 0,
+        end = 0,
+        isSeparator = true;
 }
