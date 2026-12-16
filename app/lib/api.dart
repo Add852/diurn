@@ -1,4 +1,5 @@
 import 'local/device_media_store.dart';
+import 'local/motion_photo.dart';
 import 'immich/immich_store.dart';
 import 'widgets/disk_image.dart';
 
@@ -13,6 +14,9 @@ String? ext(String path) {
 bool isVideo(String path) => kVideoExts.contains(ext(path));
 bool isImage(String path) => kImageExts.contains(ext(path));
 bool isMedia(String path) => isVideo(path) || isImage(path);
+
+final _motionPhotoName = RegExp(r'\.mp\.jpe?g$', caseSensitive: false);
+bool isMotionPhotoName(String name) => _motionPhotoName.hasMatch(name);
 
 class ApiException implements Exception {
   final String message;
@@ -52,6 +56,7 @@ class MediaFile {
   final String? takenAt;
   final String type; // image | video
   final bool hasThumb;
+  final String? motionVideoId;
   const MediaFile({
     required this.name,
     required this.path,
@@ -59,6 +64,7 @@ class MediaFile {
     this.takenAt,
     required this.type,
     required this.hasThumb,
+    this.motionVideoId,
   });
 
   factory MediaFile.fromJson(Map<String, dynamic> j) => MediaFile(
@@ -68,6 +74,7 @@ class MediaFile {
         takenAt: j['takenAt'] as String?,
         type: j['type'] as String,
         hasThumb: j['hasThumb'] as bool? ?? true,
+        motionVideoId: j['motionVideoId'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -77,10 +84,25 @@ class MediaFile {
         'takenAt': takenAt,
         'type': type,
         'hasThumb': hasThumb,
+        if (motionVideoId != null) 'motionVideoId': motionVideoId,
       };
 
   bool get isVideo => type == 'video';
   bool get isImage => type == 'image';
+  bool get isMotionPhoto =>
+      motionVideoId != null || isMotionPhotoName(name);
+  MediaFile withMotionVideo(String? remoteVideoId) {
+    if (motionVideoId != null || remoteVideoId == null) return this;
+    return MediaFile(
+      name: name,
+      path: path,
+      date: date,
+      takenAt: takenAt,
+      type: type,
+      hasThumb: hasThumb,
+      motionVideoId: remoteVideoId,
+    );
+  }
 }
 
 class MediaAlbum {
@@ -125,14 +147,19 @@ List<MediaFile> mergeMediaLocalFirst(
   List<MediaFile> remote,
 ) {
   final byIdentity = <String, MediaFile>{};
-  String key(MediaFile file) => file.takenAt == null
-      ? file.path
-      : '${file.name.toLowerCase()}|${file.takenAt}';
+  String key(MediaFile file) {
+    if (file.isMotionPhoto) return 'motion|${file.name.toLowerCase()}';
+    return file.takenAt == null
+        ? file.path
+        : '${file.name.toLowerCase()}|${file.takenAt}';
+  }
   for (final file in remote) {
     byIdentity[key(file)] = file;
   }
   for (final file in local) {
-    byIdentity[key(file)] = file;
+    final identity = key(file);
+    byIdentity[identity] =
+        file.withMotionVideo(byIdentity[identity]?.motionVideoId);
   }
   final files = byIdentity.values.toList()
     ..sort((a, b) {
@@ -161,6 +188,31 @@ class Api {
       return video ? immich!.playbackUrl(path) : immich!.originalUrl(path);
     }
     return path;
+  }
+
+  Future<({String url, Map<String, String> headers})> motionMediaUrl(
+    MediaFile file,
+  ) async {
+    if (file.path.startsWith('mediastore:')) {
+      try {
+        final id = file.path.substring('mediastore:'.length);
+        final video = await MotionPhotoCache.instance.videoFile(id);
+        return (url: video.uri.toString(), headers: const <String, String>{});
+      } catch (_) {
+        // Fall back to Immich's extracted companion when available.
+      }
+    }
+    final source = immich;
+    if (source != null && file.path.startsWith('immich:')) {
+      final id = file.motionVideoId ?? file.path.substring('immich:'.length);
+      final url = source.playbackUrl('immich:$id');
+      return (url: url, headers: source.headersFor(url));
+    }
+    if (source != null && file.motionVideoId != null) {
+      final url = source.playbackUrl('immich:${file.motionVideoId}');
+      return (url: url, headers: source.headersFor(url));
+    }
+    throw ApiException('Motion video is unavailable');
   }
 
   String thumbUrl(String path) {

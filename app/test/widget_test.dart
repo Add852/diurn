@@ -21,6 +21,7 @@ import 'package:diurn/immich/immich_store.dart';
 import 'package:diurn/lightbox.dart';
 import 'package:diurn/local/device_media_store.dart';
 import 'package:diurn/local/local_store.dart';
+import 'package:diurn/local/motion_photo.dart';
 import 'package:diurn/media_screen.dart';
 import 'package:diurn/obsidian.dart';
 import 'package:diurn/settings.dart';
@@ -648,6 +649,98 @@ void main() {
     expect(store.playbackUrl('immich:video-id'), isNot(contains('secret-key')));
     expect(store.headersFor(store.originalUrl('immich:image-id'))['x-api-key'],
         'secret-key');
+  });
+
+  test('Immich motion photos hide companions and keep playback metadata',
+      () async {
+    final store = ImmichStore(
+      'https://immich.test',
+      'secret-key',
+      client: MockClient((request) async => http.Response(jsonEncode({
+        'assets': {
+          'items': [
+            {
+              'id': 'still-id',
+              'originalFileName': 'PXL_20260110_013000.MP.jpg',
+              'localDateTime': '2026-01-10T01:30:00',
+              'type': 'VIDEO',
+              'visibility': 'timeline',
+              'livePhotoVideoId': 'motion-id',
+            },
+            {
+              'id': 'motion-id',
+              'originalFileName': 'PXL_20260110_013000.MP.jpg',
+              'localDateTime': '2020-01-01T00:00:00',
+              'type': 'VIDEO',
+              'visibility': 'hidden',
+            },
+          ],
+          'nextPage': null,
+          'nextCursor': null,
+        },
+      }), 200)),
+    );
+    final files = await store.files(dayOffsetHours: 0);
+    expect(files, hasLength(1));
+    expect(files.single.isImage, isTrue);
+    expect(files.single.isVideo, isFalse);
+    expect(files.single.isMotionPhoto, isTrue);
+    expect(files.single.motionVideoId, 'motion-id');
+    final playback =
+        await Api(LocalStore('content://notes'), immich: store)
+            .motionMediaUrl(files.single);
+    expect(playback.url, contains('/assets/motion-id/video/playback'));
+    expect(playback.headers['x-api-key'], 'secret-key');
+  });
+
+  test('motion merge uses local chronology and retains remote playback', () {
+    final merged = mergeMediaLocalFirst(
+      [
+        MediaFile(
+          name: 'PXL_20260110_013000.MP.jpg',
+          path: 'mediastore:1',
+          date: '2026-01-10',
+          takenAt: '2026-01-10 01:30',
+          type: 'image',
+          hasThumb: true,
+        ),
+      ],
+      [
+        MediaFile(
+          name: 'PXL_20260110_013000.MP.jpg',
+          path: 'immich:1',
+          date: '2020-01-01',
+          takenAt: '2020-01-01 00:00',
+          type: 'image',
+          hasThumb: true,
+          motionVideoId: 'motion-id',
+        ),
+      ],
+    );
+    expect(merged, hasLength(1));
+    expect(merged.single.path, 'mediastore:1');
+    expect(merged.single.date, '2026-01-10');
+    expect(merged.single.motionVideoId, 'motion-id');
+  });
+
+  test('motion photo extraction returns only the embedded MP4', () {
+    final mp4 = Uint8List.fromList([
+      0, 0, 0, 24,
+      ...ascii.encode('ftypisom'),
+      ...List.filled(12, 0),
+      ...ascii.encode('mdat'),
+      1, 2, 3, 4,
+    ]);
+    final jpeg = Uint8List.fromList([
+      0xff, 0xd8, 1, 2, 3, 0xff, 0xd9,
+      ...mp4,
+    ]);
+    final extracted = extractMotionPhotoVideo(jpeg);
+    expect(extracted, isNotNull);
+    expect(extracted!.length, mp4.length);
+    expect(String.fromCharCodes(extracted, 4, 12), 'ftypisom');
+    expect(extractMotionPhotoVideo(Uint8List.fromList([0xff, 0xd8, 0xff, 0xd9])),
+        isNull);
   });
 
   test('Immich merge prefers local duplicates and keeps undated items', () {

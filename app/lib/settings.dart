@@ -256,8 +256,8 @@ class _SettingsFormState extends State<_SettingsForm> {
       builder: (context) => AlertDialog(
         title: const Text('Clear media cache?'),
         content: const Text(
-            'Clears generated thumbnails on this device. Journal notes and '
-            'original media are untouched.'),
+            'Clears generated thumbnails and motion-video caches on this '
+            'device. Journal notes and original media are untouched.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),

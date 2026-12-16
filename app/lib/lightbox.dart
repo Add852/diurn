@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'format.dart';
 import 'viewer.dart';
+import 'video/video_file.dart';
 import 'widgets/disk_image.dart';
 
 /// Horizontal strip of one day's media; tap a thumb for the lightbox.
@@ -85,6 +86,7 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
   late final PageController _controller =
       PageController(initialPage: widget.initialIndex);
   late int _index = widget.initialIndex;
+  bool _motionPlaying = false;
 
   @override
   void dispose() {
@@ -110,15 +112,36 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
           '${_index + 1}/${files.length} · $caption',
           style: const TextStyle(fontSize: 15),
         ),
+        actions: [
+          if (f.isMotionPhoto)
+            IconButton(
+              tooltip: _motionPlaying ? 'Show still photo' : 'Play motion photo',
+              onPressed: () =>
+                  setState(() => _motionPlaying = !_motionPlaying),
+              icon: Icon(_motionPlaying
+                  ? Icons.image_outlined
+                  : Icons.play_circle_outline),
+            ),
+        ],
       ),
       body: Stack(
         children: [
           PageView.builder(
             controller: _controller,
             itemCount: files.length,
-            onPageChanged: (i) => setState(() => _index = i),
+            onPageChanged: (i) => setState(() {
+              _index = i;
+              _motionPlaying = false;
+            }),
             itemBuilder: (context, i) {
               final f = files[i];
+              if (f.isMotionPhoto && _motionPlaying && i == _index) {
+                return _MotionPhotoVideo(
+                  key: ValueKey('${f.path}:${f.motionVideoId}'),
+                  api: widget.api,
+                  file: f,
+                );
+              }
               final url = widget.api.mediaUrl(f.path, video: f.isVideo);
               return ViewerScreen(
                 url: url,
@@ -170,6 +193,62 @@ class _MediaViewerScreenState extends State<MediaViewerScreen> {
         backgroundColor: Colors.black.withValues(alpha: 0.45),
         foregroundColor: Colors.white,
       ),
+    );
+  }
+}
+
+class _MotionPhotoVideo extends StatefulWidget {
+  final Api api;
+  final MediaFile file;
+  const _MotionPhotoVideo({super.key, required this.api, required this.file});
+
+  @override
+  State<_MotionPhotoVideo> createState() => _MotionPhotoVideoState();
+}
+
+class _MotionPhotoVideoState extends State<_MotionPhotoVideo> {
+  late final Future<({String url, Map<String, String> headers})> _source =
+      widget.api.motionMediaUrl(widget.file);
+
+  @override
+  Widget build(BuildContext context) {
+    final api = widget.api;
+    final file = widget.file;
+    final url = api.mediaUrl(file.path);
+    final still = ViewerScreen(
+      url: url,
+      headers: api.mediaHeaders(url),
+      previewUrl: file.hasThumb ? api.thumbUrl(file.path) : null,
+      name: file.name,
+      video: false,
+      embedded: true,
+    );
+    return FutureBuilder<({String url, Map<String, String> headers})>(
+      future: _source,
+      builder: (context, snapshot) {
+        final source = snapshot.data;
+        if (source != null) {
+          return VideoFileWidget(url: source.url, headers: source.headers);
+        }
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            still,
+            if (snapshot.hasError)
+              const Center(
+                child: ColoredBox(
+                  color: Colors.black54,
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('Motion video is unavailable'),
+                  ),
+                ),
+              )
+            else
+              const Center(child: CircularProgressIndicator()),
+          ],
+        );
+      },
     );
   }
 }

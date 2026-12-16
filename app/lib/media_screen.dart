@@ -326,6 +326,19 @@ class _MediaScreenState extends State<MediaScreen> {
                                   child: const Icon(Icons.movie_outlined,
                                       size: 40),
                                 ),
+                              if (f.isMotionPhoto)
+                                const Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: Icon(
+                                    Icons.motion_photos_on_rounded,
+                                    size: 24,
+                                    color: Colors.white,
+                                    shadows: [
+                                      Shadow(color: Colors.black54, blurRadius: 6)
+                                    ],
+                                  ),
+                                ),
                               if (f.isVideo)
                                 const Center(
                                   child: Icon(

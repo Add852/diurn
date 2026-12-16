@@ -36,8 +36,9 @@ for the server URL and an API key created under Immich → Administration → AP
 Keys. Grant `asset.read`, `asset.view`, and `asset.download`. Credentials use
 Android Keystore-backed secure storage, are excluded from exports, and never
 appear in media URLs or cache keys. Local and Immich captures merge with
-local-first duplicate suppression. Either source can fail without blocking the
-other. No Diurn backend is involved.
+local-first duplicate suppression. Motion-photo stills retain their Immich
+companion-video identity while hidden companions stay out of the timeline.
+Either source can fail without blocking the other. No Diurn backend is involved.
 
 ## Runtime boundaries
 
@@ -62,6 +63,8 @@ other. No Diurn backend is involved.
 - **Media:** selectable local albums, optional Immich assets, local-first
   deduplication, day grouping, adjustable tile size, draggable scrollbar,
   native image/video thumbnails, image lightbox, and authenticated playback.
+  Android `.MP.jpg` motion photos use the still by default; viewer playback
+  extracts the local MP4 on demand and falls back to Immich's companion video.
 - **Obsidian:** Today and entry views offer Open in Obsidian, and entry
   `[[note]]` / `[[note|alias]]` wikilinks are tappable. Standard
   `ObsidianVaults/<vault>/…` layouts generate vault-relative URIs; other

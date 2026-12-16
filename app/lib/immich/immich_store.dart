@@ -110,6 +110,11 @@ class ImmichStore {
 
   static MediaFile? _asset(Map<String, dynamic> json, int dayOffsetHours) {
     if (json['isOffline'] == true || json['isTrashed'] == true) return null;
+    // Immich stores the motion component as a hidden companion asset. It is
+    // playable through the visible still, not a separate timeline item.
+    if (json['visibility'] == 'hidden' || json['isVisible'] == false) {
+      return null;
+    }
     final id = json['id'] as String?;
     if (id == null) return null;
     final taken = DateTime.tryParse(
@@ -119,13 +124,19 @@ class ImmichStore {
     );
     final journalDay = taken?.subtract(Duration(hours: dayOffsetHours));
     final type = (json['type'] as String? ?? '').toUpperCase();
+    final name = json['originalFileName'] as String? ?? 'Immich $id';
+    final motionVideoId = json['livePhotoVideoId'] as String?;
+    final motion = motionVideoId != null || isMotionPhotoName(name);
     return MediaFile(
-      name: json['originalFileName'] as String? ?? 'Immich $id',
+      name: name,
       path: 'immich:$id',
       date: journalDay == null ? null : _ymd(journalDay),
       takenAt: taken == null ? null : _wall(taken),
-      type: type == 'VIDEO' ? 'video' : 'image',
+      // A .MP.jpg is a still with an embedded motion component, even if an
+      // older Immich server classifies the original container as VIDEO.
+      type: !motion && type == 'VIDEO' ? 'video' : 'image',
       hasThumb: true,
+      motionVideoId: motionVideoId,
     );
   }
 
