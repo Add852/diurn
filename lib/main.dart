@@ -343,7 +343,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(20),
                     child: Image.asset(
-                      'assets/diurn_logo.jpeg',
+                      'assets/diurn_logo.png',
                       width: 96,
                       height: 96,
                     ),
