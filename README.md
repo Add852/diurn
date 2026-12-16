@@ -77,14 +77,13 @@ Either source can fail without blocking the other. No Diurn backend is involved.
 ## Development
 
 ```sh
-cd app
 flutter pub get
 flutter analyze
 flutter test
 flutter build apk --release
 ```
 
-The application code is under `app/`. The former Rust server and connection UI
-were removed; they remain available in Git history for recovering old hosted
-data. Updating the app does not delete or modify a previously running server or
+The application code is under `lib/`; Android host integration is under
+`android/`. The former Rust server and connection UI were removed; they remain
+available in Git history for recovering old hosted data. Updating the app does not delete or modify a previously running server or
 its files. Copy any notes you want to keep into the selected local SAF folder.
