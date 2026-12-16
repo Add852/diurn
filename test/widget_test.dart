@@ -138,7 +138,7 @@ class _LargeMediaApi extends Api {
       MediaFile(
         name: 'photo-$i.jpg',
         path: 'mediastore:$i',
-        date: '2026-01-10',
+        date: i < 2500 ? '2026-01-10' : '2026-01-09',
         type: 'image',
         hasThumb: true,
       ),
@@ -408,25 +408,27 @@ void main() {
         'Pull down to refresh or change albums in Settings'), findsOneWidget);
   });
 
-  testWidgets('large merged libraries render in bounded batches',
+  testWidgets('large merged libraries use one virtualized fixed-extent list',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: MediaScreen(api: _LargeMediaApi())),
     ));
     await tester.pump();
     await tester.pump();
-    int renderedCount() => tester
-        .widgetList<SliverGrid>(find.byType(SliverGrid))
-        .fold(0, (sum, grid) =>
-            sum + (grid.delegate as SliverChildBuilderDelegate).childCount!);
-    expect(renderedCount(), 500);
+    final list = tester.widget<SliverFixedExtentList>(
+      find.byType(SliverFixedExtentList),
+    );
+    expect((list.delegate as SliverChildBuilderDelegate).childCount, 1000);
+    expect(find.byType(SliverGrid), findsNothing);
+    expect(find.text('Saturday, 10 January'), findsOneWidget);
 
     final context = tester.element(find.byType(CustomScrollView));
     final controller = PrimaryScrollController.of(context);
     controller.jumpTo(controller.position.maxScrollExtent);
     await tester.pump();
     await tester.pump();
-    expect(renderedCount(), 1000);
+    expect(find.text('Friday, 9 January'), findsOneWidget);
+    expect(find.byType(SliverFixedExtentList), findsOneWidget);
   });
 
   test('local media config persists selected albums', () async {

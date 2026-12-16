@@ -21,9 +21,10 @@ remote-note mode.
   starts, and all tabs share one fresh library scan. Native MediaStore change
   notifications invalidate stale results automatically. Local media publishes
   before Immich merging, so a slow server cannot delay device thumbnails.
-  Large merged libraries render in batches of 500 instead of laying out every
-  day/grid sliver at once. Android 10+ uses bounded native MediaStore
-  thumbnails for images and videos, with Photo Manager fallback on older versions. Thumbnails use 320px decodes,
+  Large merged libraries use one fixed-extent virtualized row list: every item
+  remains in the timeline, only visible rows build, and pinned-day lookup is
+  constant-time. Android 10+ uses bounded native MediaStore thumbnails for
+  images and videos, with Photo Manager fallback on older versions. Thumbnails use 320px decodes,
   static placeholders, and app-private byte caching; video playback URIs resolve
   on demand. Original media is never copied into that cache.
 

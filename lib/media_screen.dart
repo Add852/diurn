@@ -32,21 +32,21 @@ class MediaScreen extends StatefulWidget {
 class _MediaScreenState extends State<MediaScreen> {
   late Future<(List<MediaFile>, String, bool, List<String>)> _files;
   final _scrollController = ScrollController();
-  static const _renderBatch = 500;
-  int _visibleCount = _renderBatch;
 
   /// last completed load — reloads keep existing tiles visible
   (List<MediaFile>, String, bool, List<String>)? _lastData;
 
-  /// day grouping depends only on the file list, not on rebuilds
-  List<MediaFile>? _groupSource;
-  Map<String, List<int>> _groups = {};
-  int _groupCount = 0;
+  /// One virtualized list. Every item is present; only visible rows build.
+  List<MediaFile>? _layoutSource;
+  List<_MediaRow> _rows = [];
+  int _columns = 0;
+  double _tileExtent = 0;
+  String _currentDay = '';
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_extendVisible);
+    _scrollController.addListener(_updateVisibleDay);
     _files = _load(useCache: true);
     widget.refreshSignal?.addListener(_reload);
     widget.gridScale?.addListener(_onScale);
@@ -56,14 +56,46 @@ class _MediaScreenState extends State<MediaScreen> {
     if (mounted) setState(() {});
   }
 
-  void _extendVisible() {
-    if (!_scrollController.hasClients ||
-        _scrollController.position.extentAfter > 1500) {
+  int _rowIndexForOffset() {
+    if (_rows.isEmpty || _tileExtent <= 0) return 0;
+    final offset =
+        _scrollController.hasClients ? _scrollController.offset : 0.0;
+    final index = offset < 0 ? 0 : (offset / (_tileExtent + 8)).floor();
+    return index.clamp(0, _rows.length - 1).toInt();
+  }
+
+  void _updateVisibleDay() {
+    if (_rows.isEmpty || !mounted) return;
+    final day = _rows[_rowIndexForOffset()].day;
+    if (day != _currentDay) setState(() => _currentDay = day);
+  }
+
+  void _layoutFiles(List<MediaFile> files, int columns, double tileExtent) {
+    if (identical(files, _layoutSource) &&
+        columns == _columns &&
+        tileExtent == _tileExtent) {
       return;
     }
-    final total = _lastData?.$1.length ?? 0;
-    if (_visibleCount >= total || !mounted) return;
-    setState(() => _visibleCount += _renderBatch);
+    final rows = <_MediaRow>[];
+    var index = 0;
+    while (index < files.length) {
+      final day = files[index].date ?? 'Undated';
+      var dayEnd = index + 1;
+      while (dayEnd < files.length &&
+          (files[dayEnd].date ?? 'Undated') == day) {
+        dayEnd++;
+      }
+      while (index < dayEnd) {
+        final end = index + columns < dayEnd ? index + columns : dayEnd;
+        rows.add(_MediaRow(day, index, end));
+        index = end;
+      }
+    }
+    _layoutSource = files;
+    _columns = columns;
+    _tileExtent = tileExtent;
+    _rows = rows;
+    _currentDay = rows[_rowIndexForOffset()].day;
   }
 
   int get _scale => widget.gridScale?.value ?? 100;
@@ -72,7 +104,7 @@ class _MediaScreenState extends State<MediaScreen> {
   void dispose() {
     widget.refreshSignal?.removeListener(_reload);
     widget.gridScale?.removeListener(_onScale);
-    _scrollController.removeListener(_extendVisible);
+    _scrollController.removeListener(_updateVisibleDay);
     _scrollController.dispose();
     super.dispose();
   }
@@ -149,6 +181,72 @@ class _MediaScreenState extends State<MediaScreen> {
     }
   }
 
+  Widget _mediaTile(
+    List<MediaFile> files,
+    int index,
+    bool scanning,
+  ) {
+    final file = files[index];
+    return InkWell(
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => MediaViewerScreen(
+          api: widget.api,
+          files: files,
+          initialIndex: index,
+        ),
+      )),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (file.hasThumb)
+              LoadingImage(
+                url: widget.api.thumbUrl(file.path),
+                headers: widget.api.mediaHeaders(
+                  widget.api.thumbUrl(file.path),
+                ),
+              )
+            else if (file.isImage)
+              scanning
+                  ? const ShimmerBox()
+                  : LoadingImage(
+                      url: widget.api.mediaUrl(file.path),
+                      headers: widget.api.mediaHeaders(
+                        widget.api.mediaUrl(file.path),
+                      ),
+                    )
+            else
+              ColoredBox(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: const Icon(Icons.movie_outlined, size: 40),
+              ),
+            if (file.isMotionPhoto)
+              const Positioned(
+                top: 6,
+                right: 6,
+                child: Icon(
+                  Icons.motion_photos_on_rounded,
+                  size: 24,
+                  color: Colors.white,
+                  shadows: [Shadow(color: Colors.black54, blurRadius: 6)],
+                ),
+              ),
+            if (file.isVideo)
+              const Center(
+                child: Icon(
+                  Icons.play_circle_fill,
+                  size: 44,
+                  color: Colors.white70,
+                  shadows: [Shadow(color: Colors.black38, blurRadius: 8)],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _stateScroll(Widget child) => CustomScrollView(
         primary: true,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -220,166 +318,97 @@ class _MediaScreenState extends State<MediaScreen> {
               ],
             );
           }
-        // Keep rendering bounded after a large Immich library arrives. The
-        // complete list remains available to the viewer; only grid layout is
-        // paginated, in the same spirit as Immich's segmented timeline.
-        final visibleCount = files.length < _visibleCount
-            ? files.length
-            : _visibleCount;
-        if (!identical(files, _groupSource) || _groupCount != visibleCount) {
-          _groupSource = files;
-          _groupCount = visibleCount;
-          _groups = <String, List<int>>{};
-          for (var i = 0; i < visibleCount; i++) {
-            (_groups.putIfAbsent(files[i].date ?? 'Undated', () => [])).add(i);
-          }
-        }
-        final groups = _groups;
-        return CustomScrollView(
-          primary: true,
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (scanning && !snap.hasError)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: LinearProgressIndicator(minHeight: 3),
-                ),
-              ),
-            for (final day in groups.keys)
-              SliverMainAxisGroup(
-                slivers: [
-                  // pinned day header: sticks at the top while its day's
-                  // tiles scroll; the next day's header pushes it out
-                  SliverPersistentHeader(
-                    pinned: true,
-                    delegate: StickyHeaderDelegate(
-                      extent: 48,
-                      child: SizedBox(
-                        height: 48,
-                        child: Padding(
-                          padding:
-                              const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  dayTitle(day),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 16,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurface
-                                        .withValues(alpha: 0.7),
-                                  ),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final availableWidth = constraints.maxWidth - 32;
+            final targetExtent = 180 * _scale / 100;
+            final columns =
+                (availableWidth / targetExtent).ceil().clamp(1, 100).toInt();
+            final tileExtent =
+                (availableWidth - 8 * (columns - 1)) / columns;
+            _layoutFiles(files, columns, tileExtent);
+            return CustomScrollView(
+              primary: true,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                if (scanning && !snap.hasError)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16),
+                      child: LinearProgressIndicator(minHeight: 3),
+                    ),
+                  ),
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: StickyHeaderDelegate(
+                    extent: 48,
+                    child: SizedBox(
+                      height: 48,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                dayTitle(_currentDay),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withValues(alpha: 0.7),
                                 ),
                               ),
-                              if (entryDateSet.contains(day))
-                                IconButton(
-                                  icon:
-                                      const Icon(Icons.description_outlined),
-                                  tooltip: 'View entry for $day',
-                                  visualDensity: VisualDensity.compact,
-                                  // fetch the note on demand — the list only
-                                  // knows which days have one
-                                  onPressed: () => _openEntry(day),
-                                ),
-                            ],
-                          ),
+                            ),
+                            if (entryDateSet.contains(_currentDay))
+                              IconButton(
+                                icon: const Icon(Icons.description_outlined),
+                                tooltip: 'View entry for $_currentDay',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _openEntry(_currentDay),
+                              ),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                    sliver: SliverGrid.builder(
-                    itemCount: groups[day]!.length,
-                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 180 * _scale / 100,
-                      mainAxisSpacing: 8,
-                      crossAxisSpacing: 8,
-                      childAspectRatio: 1,
-                    ),
-                    itemBuilder: (context, i) {
-                      final idx = groups[day]![i];
-                      final f = files[idx];
-                      return InkWell(
-                        onTap: () =>
-                            Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => MediaViewerScreen(
-                            api: widget.api,
-                            files: files,
-                            initialIndex: idx,
-                          ),
-                        )),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (f.hasThumb)
-                                // images and videos (ffmpeg first frame)
-                                LoadingImage(
-                                  url: widget.api.thumbUrl(f.path),
-                                  headers: widget.api.mediaHeaders(
-                                    widget.api.thumbUrl(f.path),
-                                  ),
-                                )
-                              else if (f.isImage)
-                                // thumb pending during a scan → shimmer;
-                                // scan finished without one → full image
-                                // (platform decoders cover what we can't)
-                                scanning
-                                    ? const ShimmerBox()
-                                    : LoadingImage(
-                                        url: widget.api.mediaUrl(f.path),
-                                        headers: widget.api.mediaHeaders(
-                                          widget.api.mediaUrl(f.path),
-                                        ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverFixedExtentList.builder(
+                    itemCount: _rows.length,
+                    itemExtent: tileExtent + 8,
+                    itemBuilder: (context, rowIndex) {
+                      final row = _rows[rowIndex];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (var column = 0;
+                                column < columns;
+                                column++) ...[
+                              if (column > 0) const SizedBox(width: 8),
+                              Expanded(
+                                child: row.start + column < row.end
+                                    ? _mediaTile(
+                                        files,
+                                        row.start + column,
+                                        scanning,
                                       )
-                              else
-                                ColoredBox(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  child: const Icon(Icons.movie_outlined,
-                                      size: 40),
-                                ),
-                              if (f.isMotionPhoto)
-                                const Positioned(
-                                  top: 6,
-                                  right: 6,
-                                  child: Icon(
-                                    Icons.motion_photos_on_rounded,
-                                    size: 24,
-                                    color: Colors.white,
-                                    shadows: [
-                                      Shadow(color: Colors.black54, blurRadius: 6)
-                                    ],
-                                  ),
-                                ),
-                              if (f.isVideo)
-                                const Center(
-                                  child: Icon(
-                                    Icons.play_circle_fill,
-                                    size: 44,
-                                    color: Colors.white70,
-                                    shadows: [
-                                      Shadow(color: Colors.black38, blurRadius: 8)
-                                    ],
-                                  ),
-                                ),
+                                    : const SizedBox.shrink(),
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                       );
                     },
                   ),
-                  ),
-                ],
-              ),
-          ],
+                ),
+              ],
+            );
+          },
         );
       },
       ),
@@ -387,4 +416,11 @@ class _MediaScreenState extends State<MediaScreen> {
       ),
     );
   }
+}
+
+class _MediaRow {
+  final String day;
+  final int start;
+  final int end;
+  const _MediaRow(this.day, this.start, this.end);
 }
