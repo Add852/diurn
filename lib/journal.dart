@@ -387,6 +387,7 @@ class _JournalScreenState extends State<JournalScreen> {
     return PrimaryScrollController(
       controller: _scrollController,
       child: AppScrollbar(
+        mainAxisMargin: _searchExtent,
         child: RefreshIndicator(
       onRefresh: () async => _reload(),
       child: FutureBuilder<(List<Entry>, Map<String, List<MediaFile>>, bool)>(

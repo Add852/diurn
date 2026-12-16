@@ -324,6 +324,10 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(tester.widget<Scrollbar>(find.byType(Scrollbar)).interactive, isTrue);
+    expect(
+      tester.widget<ScrollbarTheme>(find.byType(ScrollbarTheme)).data.mainAxisMargin,
+      62,
+    );
 
     api.freshEntries.complete([_entry('2026-02-10', 'Fresh note')]);
     await tester.pumpAndSettle();
@@ -379,6 +383,7 @@ void main() {
     final scrollbarTheme = tester.widget<ScrollbarTheme>(
       find.byType(ScrollbarTheme),
     );
+    expect(scrollbarTheme.data.mainAxisMargin, 48);
     expect(scrollbarTheme.data.thickness?.resolve({WidgetState.dragged}), 16);
     expect(scrollbarTheme.data.thickness?.resolve(<WidgetState>{}), 10);
 

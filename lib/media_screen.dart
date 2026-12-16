@@ -275,6 +275,7 @@ class _MediaScreenState extends State<MediaScreen> {
     return PrimaryScrollController(
       controller: _scrollController,
       child: AppScrollbar(
+        mainAxisMargin: 48,
         child: RefreshIndicator(
       onRefresh: () async => _reload(refresh: true),
       child: FutureBuilder<(List<MediaFile>, String, bool, List<String>)>(

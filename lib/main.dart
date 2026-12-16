@@ -77,7 +77,7 @@ class _DiurnAppState extends State<DiurnApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'diurn',
+      title: 'Diurn',
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
