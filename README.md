@@ -96,7 +96,8 @@ you want to keep into the selected local SAF folder.
 
 ## Android packaging
 
-The launcher uses adaptive and legacy icons generated from `assets/diurn_logo.png`.
+The launcher uses the full `assets/diurn_logo.jpeg`, with the supplied
+`diurn_logo_bg.jpeg` and `diurn_logo_fg.png` as adaptive-icon layers.
 The splash follows system day/night mode and uses a transparent safe-zone icon.
 Scrollbar thumbs stay hidden until scrolling and are inset below pinned headers;
 navigation actions use circular ink feedback.

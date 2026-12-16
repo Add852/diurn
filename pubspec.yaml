@@ -73,7 +73,7 @@ flutter:
   uses-material-design: true
 
   assets:
-    - assets/diurn_logo.png
+    - assets/diurn_logo.jpeg
 
   # To add assets to your application, add an assets section, like this:
   # assets:
