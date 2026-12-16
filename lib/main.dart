@@ -152,9 +152,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _journalGridScale.value = j.clamp(50, 200);
   }
 
-  /// Single navigation entry point: entering OR leaving Settings bumps the
-  /// refresh signal — the tab always loads the last saved settings. Leaving
-  /// with unsaved changes asks first (Save / Discard / Cancel).
+  /// Single navigation entry point. Leaving Settings with unsaved changes
+  /// asks first; actual saves publish refreshes through [onSaved].
   Future<void> _select(int i) async {
     if (_index == 3 && i != 3 && _settingsDirty.value && mounted) {
       final action = await showDialog<String>(
@@ -186,17 +185,14 @@ class _HomeScreenState extends State<HomeScreen> {
       if (action == 'discard') _settingsDirty.value = false;
     }
     if (i == _index) return;
-    final leavingSettings = _index == 3 && i != 3;
     final enteringToday = i == 0;
     setState(() => _index = i);
-    if (leavingSettings || enteringToday) {
-      // Today refreshes on entry so deleted notes immediately disappear from
-      // calendar markers and overwrite detection. Settings changes refresh
-      // the other tabs too.
+    if (enteringToday) {
+      // Only Today refreshes on entry, so deleted notes disappear from
+      // calendar markers. Do not rescan every tab merely for leaving Settings;
+      // an actual settings save publishes its own targeted refresh.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (leavingSettings) _refreshTick.value++;
-        if (leavingSettings) _mediaRefreshTick.value++;
         _formRefreshTick.value++;
       });
     }

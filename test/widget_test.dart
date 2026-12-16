@@ -761,6 +761,23 @@ void main() {
     expect(merged.any((file) => file.path == 'immich:1'), isFalse);
   });
 
+  test('large local-first merge works across the isolate boundary', () async {
+    MediaFile media(int i, String prefix) => MediaFile(
+          name: 'photo-$i.jpg',
+          path: '$prefix:$i',
+          date: '2026-01-10',
+          takenAt: '2026-01-10 10:00',
+          type: 'image',
+          hasThumb: true,
+        );
+    final merged = await mergeMediaLocalFirstAsync(
+      [for (var i = 0; i < 1500; i++) media(i, 'mediastore')],
+      [for (var i = 0; i < 1500; i++) media(i, 'immich')],
+    );
+    expect(merged, hasLength(1500));
+    expect(merged.every((file) => file.path.startsWith('mediastore:')), isTrue);
+  });
+
   test('large media JSON decodes through the background codec', () async {
     final text = jsonEncode({
       'files': List.generate(12000, (i) => {'id': i, 'name': 'photo-$i.jpg'}),

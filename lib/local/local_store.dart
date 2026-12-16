@@ -10,6 +10,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../api.dart';
 import '../format.dart';
+import '../json_codec.dart';
 
 /// Serverless local storage: configuration lives in app-private preferences;
 /// notes live in an independently selected SAF folder. No vault structure is
@@ -196,8 +197,8 @@ class LocalStore implements LocalBackend {
     if (memory != null) return memory;
     try {
       final file = await _entryCacheFile();
-      final payload = jsonDecode(await file.readAsString())
-          as Map<String, dynamic>;
+      final payload =
+          await decodeJson(await file.readAsString()) as Map<String, dynamic>;
       if (payload['notesUri'] != notesUri) return const [];
       final entries = (payload['entries'] as List)
           .cast<Map<String, dynamic>>()
@@ -214,7 +215,7 @@ class LocalStore implements LocalBackend {
     try {
       final file = await _entryCacheFile();
       final temp = File('${file.path}.tmp');
-      await temp.writeAsString(jsonEncode({
+      await temp.writeAsString(await encodeJson({
         'notesUri': notesUri,
         'entries': [
           for (final entry in entries)

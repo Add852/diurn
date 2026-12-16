@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'local/device_media_store.dart';
 import 'local/motion_photo.dart';
 import 'immich/immich_store.dart';
@@ -171,6 +173,35 @@ List<MediaFile> mergeMediaLocalFirst(
   return files;
 }
 
+typedef _MediaMergeJson = ({
+  List<Map<String, dynamic>> local,
+  List<Map<String, dynamic>> remote,
+});
+
+List<MediaFile> _mergeMediaJson(_MediaMergeJson data) =>
+    mergeMediaLocalFirst(
+      data.local.map(MediaFile.fromJson).toList(),
+      data.remote.map(MediaFile.fromJson).toList(),
+    );
+
+Future<List<MediaFile>> mergeMediaLocalFirstAsync(
+  List<MediaFile> local,
+  List<MediaFile> remote,
+) async {
+  if (kIsWeb || local.length + remote.length < 2000) {
+    return mergeMediaLocalFirst(local, remote);
+  }
+  final data = (
+    local: [for (final file in local) file.toJson()],
+    remote: [for (final file in remote) file.toJson()],
+  );
+  try {
+    return await compute(_mergeMediaJson, data);
+  } catch (_) {
+    return mergeMediaLocalFirst(local, remote);
+  }
+}
+
 /// Local application facade: notes/configuration through [local], media
 /// through Android MediaStore and optional Immich.
 class Api {
@@ -265,7 +296,9 @@ class Api {
           dayOffsetHours: config.dayOffsetHours,
           limit: 120,
         );
-        files = mergeMediaLocalFirst(files, remote).take(120).toList();
+        files = (await mergeMediaLocalFirstAsync(files, remote))
+            .take(120)
+            .toList();
       } catch (_) {
         if (localError != null) throw localError;
       }
@@ -298,7 +331,7 @@ class Api {
         final remote = await source.files(
           dayOffsetHours: config.dayOffsetHours,
         );
-        files = mergeMediaLocalFirst(files, remote)
+        files = (await mergeMediaLocalFirstAsync(files, remote))
             .where((file) => date == null || file.date == date)
             .toList();
       } catch (_) {
@@ -318,7 +351,7 @@ class Api {
     if (source != null) {
       try {
         final config = await local.mediaConfig();
-        files = mergeMediaLocalFirst(
+        files = await mergeMediaLocalFirstAsync(
           files,
           await source.files(dayOffsetHours: config.dayOffsetHours),
         );

@@ -47,10 +47,12 @@ Either source can fail without blocking the other. No Diurn backend is involved.
 - `DeviceMediaStore` owns MediaStore queries, album selection, media snapshots,
   and scan sharing. `ImmichStore` is an optional direct API source with secure
   credentials and short-lived shared metadata caching. Large Immich responses
-  and media snapshots use background JSON isolates. Thumbnail bytes have a
-  separate device-cache lifecycle.
-- Screens keep previous content during refreshes. SAF and MediaStore remain the
-  sources of truth; every cache is disposable and validated by folder or media
+  and media snapshots use background JSON isolates; large local/Immich merges
+  and sorts also run off the UI isolate. Thumbnail bytes have a separate
+  device-cache lifecycle.
+- Screens keep previous content during refreshes. Leaving Settings without a
+  save does not rescan other tabs. SAF and MediaStore remain the sources of
+  truth; every cache is disposable and validated by folder or media
   configuration.
 
 ## Features
